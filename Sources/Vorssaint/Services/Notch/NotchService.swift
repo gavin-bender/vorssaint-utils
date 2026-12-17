@@ -5277,7 +5277,7 @@ extension NSScreen {
         let obstruction = responds(to: NSSelectorFromString(key)) ? value(forKey: key) as? NSValue : nil
         return NotchGeometry.cameraPill(screen: frame, safeTop: safeAreaInsets.top,
                                         left: left.maxX, right: right.minX,
-                                        obstructionHeight: obstruction?.rectValue.height)
+                                        obstructionHeight: obstruction?.rectValue.height, scale: backingScaleFactor)
         #else
         return nil
         #endif

@@ -2276,11 +2276,15 @@ struct NotchGeometry: Equatable {
     /// The safe area includes the clear strip above a detached camera. The
     /// PROLED pill occupies the lower four fifths at the default display scale.
     static func cameraPill(screen: CGRect, safeTop: CGFloat, left: CGFloat, right: CGFloat,
-                           obstructionHeight: CGFloat?) -> CGRect? {
+                           obstructionHeight: CGFloat?, scale: CGFloat) -> CGRect? {
         guard safeTop.isFinite, safeTop > 0, left >= screen.minX, right <= screen.maxX,
               right > left, right - left <= 2.5 * safeTop else { return nil }
         let height = obstructionHeight.flatMap { $0 > 0 && $0 < safeTop ? $0 : nil } ?? safeTop * 0.8
-        return CGRect(x: left, y: screen.maxY - safeTop, width: right - left, height: height)
+        // The camera mask protrudes one backing pixel above the reported
+        // obstruction. Extend only the top edge, keeping the safe-area baseline.
+        let topOverlap = 1 / max(1, scale)
+        return CGRect(x: left, y: screen.maxY - safeTop, width: right - left,
+                      height: min(safeTop, height + topOverlap))
     }
 
     let screen: CGRect

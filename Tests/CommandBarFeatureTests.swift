@@ -246,8 +246,8 @@ enum CommandBarFeatureTests {
             screen: CGRect(x: 0, y: 0, width: 1800, height: 1182),
             visible: CGRect(x: 0, y: 0, width: 1800, height: 1128),
             safeTop: 47.5, leftEdge: 865, rightEdge: 935,
-            cameraPill: CGRect(x: 865, y: 1134.5, width: 70, height: 38))
-        suite.expect(proled.source.height == 38 && proled.top == 1172.5 && proled.source.maxY == proled.top,
+            cameraPill: CGRect(x: 865, y: 1134.5, width: 70, height: 38.5))
+        suite.expect(proled.source.height == 38.5 && proled.top == 1173 && proled.source.maxY == proled.top,
                      "search opens from the physical pill and keeps its upper edge fixed")
         suite.expect(proled.top - proled.blackBandHeight <= proled.visible.maxY
                      && proled.blackBandHeight + 48 < proled.compactHeight,

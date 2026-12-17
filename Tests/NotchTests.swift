@@ -1739,29 +1739,30 @@ enum NotchTests {
     private static func cameraIsland(_ suite: TestSuite) {
         let screen = CGRect(x: -1800, y: 40, width: 1800, height: 1182)
         let pill = NotchGeometry.cameraPill(screen: screen, safeTop: 47.5, left: -934, right: -864,
-                                             obstructionHeight: 38)
+                                             obstructionHeight: 38, scale: 2)
+        suite.expect(pill?.width == 70 && pill?.height == 38.5, "the top overlap adds no horizontal padding")
         let island = NotchGeometry(screen: screen, safeAreaTop: 47.5, cameraWidth: 70, menuBarHeight: 54,
                                    silhouette: .capsule, cameraPill: pill)
         let idle = island.frame(for: island.bareCutout)
         suite.expect(island.cameraIsland && island.isNotched && !island.floats && island.floatingGap == 0,
                      "a detached camera gets a capsule without losing its real camera exclusion")
-        suite.expect(idle.midX == -899 && idle.maxY == screen.maxY - 9.5 && idle.minY == screen.maxY - 47.5,
-                     "floating camera matches the top and bottom of the physical pill")
+        suite.expect(idle.midX == -899 && idle.maxY == screen.maxY - 9 && idle.minY == screen.maxY - 47.5,
+                     "one backing pixel covers the top seam without moving the bottom edge")
         suite.expect(island.safeContentTop > 47.5 && island.headerCameraGap >= 70,
                      "open content and wing controls clear the physical island")
-        suite.expect(island.collapsed.height == 38 && island.compactMusicGeometry.collapsed.height == 38,
-                     "resting and music activities stay within the physical camera height")
+        suite.expect(island.collapsed.height == 38.5 && island.compactMusicGeometry.collapsed.height == 38.5,
+                     "resting and music activities share the single-pixel top overlap")
         let scaled = NotchGeometry.cameraPill(screen: screen, safeTop: 40, left: -930, right: -870,
-                                               obstructionHeight: 31)
-        suite.expect(scaled?.height == 31 && scaled?.maxY == screen.maxY - 9,
+                                               obstructionHeight: 31, scale: 1)
+        suite.expect(scaled?.height == 32 && scaled?.maxY == screen.maxY - 8,
                      "reported obstruction height takes precedence at other display scales")
         for unavailable: CGFloat? in [nil, 0, 47.5, .nan] {
             suite.expect(NotchGeometry.cameraPill(screen: screen, safeTop: 47.5, left: -934, right: -864,
-                                                  obstructionHeight: unavailable) == pill,
+                                                  obstructionHeight: unavailable, scale: 2) == pill,
                          "missing or invalid HUD geometry uses the scaled PROLED fit")
         }
         let wide = NotchGeometry.cameraPill(screen: screen, safeTop: 38, left: -987, right: -813,
-                                            obstructionHeight: 38)
+                                            obstructionHeight: 38, scale: 2)
         let notch = NotchGeometry(screen: screen, safeAreaTop: 38, cameraWidth: 174, cameraPill: wide)
         suite.expect(!notch.cameraIsland && notch.floatingGap == nil && notch.floatingDrop == 0,
                      "a traditional notch still meets the display edge")
