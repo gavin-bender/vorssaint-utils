@@ -2280,11 +2280,11 @@ struct NotchGeometry: Equatable {
         guard safeTop.isFinite, safeTop > 0, left >= screen.minX, right <= screen.maxX,
               right > left, right - left <= 2.5 * safeTop else { return nil }
         let height = obstructionHeight.flatMap { $0 > 0 && $0 < safeTop ? $0 : nil } ?? safeTop * 0.8
-        // The camera mask protrudes one backing pixel above the reported
-        // obstruction. Extend only the top edge, keeping the safe-area baseline.
-        let topOverlap = 1 / max(1, scale)
-        return CGRect(x: left, y: screen.maxY - safeTop, width: right - left,
-                      height: min(safeTop, height + topOverlap))
+        // Overlap the camera mask by one backing pixel at each vertical
+        // edge. Keep the horizontal clearance independent of the overlap.
+        let pixel = 1 / max(1, scale)
+        return CGRect(x: left, y: screen.maxY - safeTop - pixel, width: right - left,
+                      height: min(safeTop, height + pixel) + pixel)
     }
 
     let screen: CGRect
@@ -2384,7 +2384,7 @@ struct NotchGeometry: Equatable {
             // The menu bar can extend slightly below the camera's safe area.
             // Optionally cover its full height before applying a manual fit.
             let baseHeight = hideMenuBarGap ? max(safeAreaTop, barHeight) : safeAreaTop
-            let cameraBottom = cameraIsland ? safeAreaTop : 0
+            let cameraBottom = cameraPill.map { screen.maxY - $0.minY } ?? 0
             cameraHeight = min(max(cameraBottom, baseHeight + fit.height + room) - floatingDrop, 64)
         } else {
             cameraHeight = stripHeight
