@@ -72,6 +72,7 @@ struct NotchTimerStrip: View {
         .frame(height: geometry.compactActivityContentHeight)
         .padding(.horizontal, geometry.compactActivityHorizontalPadding)
         .padding(.top, geometry.compactActivityTopPadding)
+        .offset(x: geometry.compactActivityShift)
         .buttonStyle(.plain)
         .accessibilityHint(FeatureStrings.notch(l10n.language).open)
     }
