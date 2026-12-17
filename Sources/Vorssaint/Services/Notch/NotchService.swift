@@ -691,22 +691,30 @@ final class NotchService: ObservableObject {
                                - geometry.cameraWidth) / 2)
             geometry.compactSideRoom = min(geometry.compactSideRoom ?? 0, room)
         }
+        guard let activity else { return geometry }
+        geometry = geometry.fittedActivityCamera
+        let fitWings = base != nil || !showsCompactActivityPicker
         switch activity {
         case .music: return geometry.compactMusicGeometry
         case .timer:
-            return geometry.compactTimerGeometry(showsDownloads: companion == .downloads,
-                                                 wing: timerStripWing(for: companion, in: geometry))
+            let wings = timerStripWings(for: companion, in: geometry)
+            let strip = geometry.compactTimerGeometry(showsDownloads: companion == .downloads,
+                                                      wing: max(wings.leading, wings.trailing))
+            return fitWings && companion != .downloads
+                ? strip.fittingActivityWings(leading: wings.leading, trailing: wings.trailing) : strip
         case .downloads:
             let name = NotchDownloadService.shared.items.first { $0.active && !$0.completed }?.name
             return geometry.compactDownloadGeometry(wing: NotchDownloadSupport.compactWing(for: name, in: geometry))
-        case .agents: return geometry.compactAgentGeometry(wing: agentStripWing(in: geometry))
+        case .agents:
+            let wings = agentStripWings(in: geometry)
+            let strip = geometry.compactAgentGeometry(wing: max(wings.leading, wings.trailing))
+            return fitWings ? strip.fittingActivityWings(leading: wings.leading, trailing: wings.trailing) : strip
         case .watch: return geometry.compactWatchGeometry(wing: watchStripWing(in: geometry))
         case .calendar:
             return geometry.compactCalendarGeometry(wing: calendarStripWing(for: companion, in: geometry),
                                                     paired: companion != nil)
         // Its reading is a countdown like the timer's, so it takes the timer's wings.
         case .keepAwake: return geometry.compactTimerGeometry(showsDownloads: false, wing: keepAwakeStripWing(in: geometry))
-        default: return geometry
         }
     }
 
@@ -766,7 +774,7 @@ final class NotchService: ObservableObject {
     /// The wider of the two sides, the timer's reading or what shares the
     /// island with it, drawn as the strip draws them, with the clearance
     /// from the silhouette's curve and air beside the camera.
-    private func timerStripWing(for companion: NotchCompactActivity?, in geometry: NotchGeometry) -> CGFloat {
+    private func timerStripWings(for companion: NotchCompactActivity?, in geometry: NotchGeometry) -> NotchNoticeWings {
         let provisional = geometry.compactTimerGeometry(showsDownloads: false,
                                                         wing: NotchTimerSupport.stripWingRange.lowerBound)
         let height = provisional.compactActivityContentHeight
@@ -777,7 +785,8 @@ final class NotchService: ObservableObject {
         let reading = (NotchAgentSupport.readingShape(text) as NSString).size(withAttributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .medium)
         ]).width.rounded(.up) + provisional.compactActivityEdgeInset(boxHeight: size * 0.72, radius: 0)
-        return max(reading, companionMarkWidth(companion, in: provisional)) + NotchTimerSupport.stripCameraGap
+        return NotchNoticeWings(leading: companionMarkWidth(companion, in: provisional) + NotchTimerSupport.stripCameraGap,
+                               trailing: reading + NotchTimerSupport.stripCameraGap)
     }
 
     /// The width of the mark at a strip's left end, the timer's own without a
@@ -818,7 +827,7 @@ final class NotchService: ObservableObject {
     /// The wider of the two sides, the reading or the working agents' marks,
     /// with the clearance from the silhouette's curve that the strip keeps
     /// and air beside the camera.
-    private func agentStripWing(in geometry: NotchGeometry) -> CGFloat {
+    private func agentStripWings(in geometry: NotchGeometry) -> NotchNoticeWings {
         let provisional = geometry.compactAgentGeometry(wing: NotchAgentSupport.stripWingRange.lowerBound)
         let size = NotchAgentSupport.stripTextSize(height: provisional.compactActivityContentHeight)
         let shape = NotchAgentSupport.readingShape(NotchAgentSupport.stripReading(
@@ -835,7 +844,8 @@ final class NotchService: ObservableObject {
         let frame = mark * 1.45 + 1
         let marks = CGFloat(max(1, working)) * frame + CGFloat(max(0, working - 1))
             + provisional.compactActivityEdgeInset(boxHeight: mark + 4, radius: (mark + 4) / 2)
-        return max(reading, marks) + NotchAgentSupport.stripCameraGap
+        return NotchNoticeWings(leading: marks + NotchAgentSupport.stripCameraGap,
+                               trailing: reading + NotchAgentSupport.stripCameraGap)
     }
 
     var musicShowsVolume: Bool { NotchSupport.showsMusicVolume() }
@@ -996,27 +1006,28 @@ final class NotchService: ObservableObject {
         if peeking { return geometry.peek }
         if showsCompactActivityPicker { return compactActivityPickerLayout.size }
         if compactActivity != nil {
-            var resting = compactActivityGeometry.compactActivitySize
+            let strip = compactActivityGeometry
+            var resting = strip.compactActivitySize
             // A strip naming its song reaches further on its cover's side,
             // where the emphasis has the least room.
             let named = namedMusicWings
             if let named { resting.width += named.leading - named.trailing }
             return hoverEmphasized
-                ? NotchHoverEmphasis.size(from: resting, geometry: geometry,
-                                          reach: named.map { ($0.leading - $0.trailing) / 2 } ?? 0)
+                ? NotchHoverEmphasis.size(from: resting, geometry: geometry, reach: abs(surfaceShift))
                 : resting
         }
         let resting = geometry.restingSize(showsContent: idleContent != .none || mascotShows(on: geometry))
         return hoverEmphasized ? NotchHoverEmphasis.size(from: resting, geometry: geometry) : resting
     }
 
-    /// How far the island's centre sits right of the camera's. Only a closed
-    /// notice beside a camera, or the music strip naming its song, reaches
-    /// further toward its wider side. A capsule runs its strips end to end.
+    /// How far a closed activity or notice extends toward its wider side.
+    /// The offset keeps the gap between its contents over the camera.
     var surfaceShift: CGFloat {
         guard !geometry.floats, !fullscreenCompact, captureControls == nil, !expanded, !dragPlaceholder else { return 0 }
         if let notice { return noticeExpanded ? 0 : geometry.noticeShift(notice.wings(in: geometry)) }
-        return namedMusicWings.map { ($0.trailing - $0.leading) / 2 } ?? 0
+        if let named = namedMusicWings { return (named.trailing - named.leading) / 2 }
+        return compactActivityIsVisible && !showsCompactActivityPicker && !peeking
+            ? compactActivityGeometry.compactActivityShift : 0
     }
 
     /// The open island around the Command Bar: the bar's width within the
@@ -3253,7 +3264,9 @@ final class NotchService: ObservableObject {
                 continue
             }
             let (strip, size) = mirrorSurface(on: base, activity: activity)
-            let mirror = mirrors[id] ?? makeMirror(geometry: base, size: size)
+            var presented = base
+            presented.surfaceShift = strip.compactActivityShift
+            let mirror = mirrors[id] ?? makeMirror(geometry: presented, size: size)
             mirrors[id] = mirror
             if mirror.model.outline != outline || mirror.model.timerOutline != (activity == .timer) {
                 mirror.model.outline = outline
@@ -3267,7 +3280,7 @@ final class NotchService: ObservableObject {
             guard mirror.model.update(geometry: base, strip: strip, size: size, activity: activity) || revealing else { continue }
             mirror.model.shown = true
             // Shown at once where the island just left, so the two trade places.
-            mirror.host.present(size: size, geometry: base, animated: !revealing,
+            mirror.host.present(size: size, geometry: presented, animated: !revealing,
                                 transitionContent: !revealing && previous != activity ? .replace : .none)
             mirror.host.setActivationArea(CGRect(origin: .zero, size: size),
                                           title: FeatureStrings.notch(L10n.shared.language).open,

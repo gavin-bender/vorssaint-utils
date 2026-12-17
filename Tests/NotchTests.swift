@@ -1752,6 +1752,15 @@ enum NotchTests {
                      "open content and wing controls clear the physical island")
         suite.expect(island.collapsed.height == 39 && island.compactMusicGeometry.collapsed.height == 39,
                      "resting and music activities share the same vertical overlap")
+        var roomy = island
+        roomy.compactSideRoom = 100
+        let agent = roomy.fittedActivityCamera.compactAgentGeometry(wing: 58)
+            .fittingActivityWings(leading: 30, trailing: 58)
+        suite.expect(agent.compactActivityCameraGap == 70 && agent.compactActivitySize.width == 158,
+                     "an activity reserves only the physical camera and measured wings")
+        suite.expect(agent.compactLeadingWing == 30 && agent.compactTrailingWing == 58
+                     && agent.compactActivityShift == 14,
+                     "unequal wings keep the camera aligned with the gap")
         let scaled = NotchGeometry.cameraPill(screen: screen, safeTop: 40, left: -930, right: -870,
                                                obstructionHeight: 31, scale: 1)
         suite.expect(scaled?.height == 33 && scaled?.maxY == screen.maxY - 8 && scaled?.minY == screen.maxY - 41,

@@ -48,7 +48,7 @@ struct NotchAgentStrip: View {
                     }
                 }
                 .padding(.leading, iconInset)
-                .frame(width: geometry.compactActivityWingWidth, height: geometry.compactActivityContentHeight,
+                .frame(width: geometry.compactLeadingWing, height: geometry.compactActivityContentHeight,
                        alignment: .leading)
                 .contentShape(Rectangle())
             }
@@ -74,7 +74,7 @@ struct NotchAgentStrip: View {
                     }
                 }
                 .padding(.trailing, textInset)
-                .frame(width: geometry.compactActivityWingWidth, height: geometry.compactActivityContentHeight,
+                .frame(width: geometry.compactTrailingWing, height: geometry.compactActivityContentHeight,
                        alignment: .trailing)
                 .contentShape(Rectangle())
             }

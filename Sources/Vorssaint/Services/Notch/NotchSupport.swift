@@ -2291,7 +2291,9 @@ struct NotchGeometry: Equatable {
     /// How far the island's centre sits right of the camera's: a closed
     /// notice reaches further toward its wider side. Zero everywhere else.
     var surfaceShift: CGFloat = 0
-    let cameraWidth: CGFloat
+    private(set) var cameraWidth: CGFloat
+    private let physicalCameraWidth: CGFloat
+    private var compactWingWidths: NotchNoticeWings?
     /// The island's camera region, including optional menu-bar coverage,
     /// manual fit and outline clearance, rather than just the hardware inset.
     let cameraHeight: CGFloat
@@ -2377,6 +2379,7 @@ struct NotchGeometry: Equatable {
         // The capsule path consumes the two shoulders. Leave clearance on
         // both sides so the camera never pokes through a rounded corner.
         let minimum = cameraIsland ? cameraWidth + 2 * (NotchLayout.shoulder(height: safeAreaTop) + 10) : 0
+        physicalCameraWidth = max(0, cameraWidth + fit.width)
         self.cameraWidth = min(isNotched ? max(minimum, cameraWidth + fit.width + room * 2)
                                : gap == nil ? simulated : (simulated + capsuleFit.width).rounded(),
                                screen.width * 0.7)
@@ -2634,6 +2637,31 @@ struct NotchGeometry: Equatable {
         compact.allowsActivityFooter = false
         return compact
     }
+    var fittedActivityCamera: NotchGeometry {
+        guard cameraIsland else { return self }
+        var compact = self
+        compact.cameraWidth = min(cameraWidth, physicalCameraWidth)
+        return compact
+    }
+
+    func fittingActivityWings(leading: CGFloat, trailing: CGFloat) -> NotchGeometry {
+        let available = compactActivityWingWidth
+        guard cameraIsland, available > 0, !compactActivityUsesFooter else { return self }
+        var compact = self
+        compact.compactWingWidths = NotchNoticeWings(
+            leading: min(available, max(28, leading.rounded(.up))),
+            trailing: min(available, max(42, trailing.rounded(.up)))
+        )
+        return compact
+    }
+
+    var compactLeadingWing: CGFloat { compactWingWidths?.leading ?? compactActivityWingWidth }
+    var compactTrailingWing: CGFloat { compactWingWidths?.trailing ?? compactActivityWingWidth }
+    var compactActivityShift: CGFloat {
+        guard let wings = compactWingWidths else { return 0 }
+        return (wings.trailing - wings.leading) / 2
+    }
+
     var musicStrip: CGSize {
         let preferred = min(max(layout == .spacious ? 520 : 440, cameraWidth + 88, minimumCompactWidth), screen.width - 24)
         let measuredRoom = compactSideRoom ?? 0
@@ -2651,12 +2679,16 @@ struct NotchGeometry: Equatable {
     var compactActivityHorizontalPadding: CGFloat { compactActivityUsesFooter ? 4 : 0 }
     var compactActivityCameraGap: CGFloat { compactActivityUsesFooter ? 0 : musicCameraGap }
     var compactActivitySize: CGSize {
-        compactActivityUsesFooter
-            ? CGSize(width: cameraWidth, height: compactActivityTopPadding + compactActivityContentHeight)
-            : musicStrip
+        if compactActivityUsesFooter {
+            return CGSize(width: cameraWidth, height: compactActivityTopPadding + compactActivityContentHeight)
+        }
+        if let wings = compactWingWidths {
+            return CGSize(width: cameraWidth + wings.leading + wings.trailing, height: stripHeight)
+        }
+        return musicStrip
     }
     var compactActivityWingWidth: CGFloat {
-        max(0, (compactActivitySize.width - compactActivityCameraGap - compactActivityHorizontalPadding * 2) / 2)
+        max(0, ((compactActivityUsesFooter ? cameraWidth : musicStrip.width) - compactActivityCameraGap - compactActivityHorizontalPadding * 2) / 2)
     }
     /// Where the silhouette's straight edge sits, once its shoulder has flared.
     var compactActivityShoulder: CGFloat {
