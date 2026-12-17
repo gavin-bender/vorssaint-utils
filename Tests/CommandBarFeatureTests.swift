@@ -161,10 +161,10 @@ enum CommandBarFeatureTests {
             return #"{"id":"\#(id)","pid":\#(pid),"workspace":\#(workspace),"isScratchpad":\#(scratch)}"#
         }
         func route(_ before: [String], after: [String]? = nil, response: String? = display,
-                   focusWorks: Bool = true, managedNewWindow: Bool = false, savedDisplay: String? = nil) -> [String] {
+                   managedNewWindow: Bool = false, pids: Set<pid_t> = [8]) -> [String] {
             var actions = [String]()
             var requested = false
-            let launch = BeaconWorkspaceLaunch(display: 71, bundleID: "test.app", pids: [8], command: { args in
+            let launch = BeaconWorkspaceLaunch(display: 71, bundleID: "test.app", pids: pids, command: { args in
                 if args == ["query", "displays", "--display", "display:71", "--fields", "active-workspace"] {
                     return response
                 }
@@ -178,40 +178,41 @@ enum CommandBarFeatureTests {
                     requested = true
                 }
                 actions.append(args.joined(separator: " "))
-                return focusWorks ? "" : nil
+                return ""
             }, requestWindow: { pid in
                 requested = true
                 actions.append("new \(pid)")
                 return after != nil
             })
-            if !launch.perform(savedDisplay: savedDisplay) { actions.append("normal") }
+            if !launch.perform() { actions.append("normal") }
             return actions
         }
         let away = window("old")
         let local = window("local", here: true)
         let new = window("new")
-        suite.expect(route([]) == ["normal"], "a running app with no windows reopens normally")
-        suite.expect(route([away, local, window("older", here: true)]) == ["window focus local"],
-                     "the most recent local window beats a more recent remote window")
-        suite.expect(route([local], focusWorks: false) == ["window focus local", "normal"],
-                     "a disappearing local window falls back to activation")
-        suite.expect(route([window("copy", here: true, pid: 99), window("pad", scratch: true)]) == ["normal"],
-                     "another installation and scratchpads do not trigger window creation")
-        suite.expect(route([away], after: [away, new], response: nil, managedNewWindow: true, savedDisplay: display) ==
-                     ["window new-window old", "window move-to-workspace new 3", "window navigate new"],
-                     "a workspace switch on dismissal cannot redirect a captured launch")
+        let addedHere = window("added", here: true)
+        suite.expect(route([local], after: [local, addedHere], managedNewWindow: true) ==
+                     ["window new-window local", "window navigate added"],
+                     "Shift-Return requests a new window even with a local window")
+        suite.expect(route([away, local], after: [away, local, addedHere]) == ["new 8", "window navigate added"],
+                     "a mix of remote and local windows never turns Shift-Return into focus")
         suite.expect(route([away], after: [away, new], managedNewWindow: true) ==
                      ["window new-window old", "window move-to-workspace new 3", "window navigate new"],
                      "OmniWM can create a new window without a second Accessibility grant")
         suite.expect(route([away], after: [away, local]) == ["new 8", "window navigate local"],
-                     "only remote windows requests exactly one new window here")
+                     "Shift-Return requests exactly one new window here")
         suite.expect(route([away], after: [new, away]) == ["new 8", "window move-to-workspace new 3", "window navigate new"],
                      "moves only the new window by raw workspace number when an app opens beside its old window")
         suite.expect(route([away], after: [new, local, away]) == ["new 8"] &&
                      route([away], after: [new]) == ["new 8"], "ambiguous or reset IDs never trigger moves")
         suite.expect(route([away]) == ["new 8", "normal"], "unsupported apps use their normal activation")
-        suite.expect(route([away], response: nil) == ["normal"] && route([away], response: "{}") == ["normal"],
-                     "missing IPC and unreadable replies preserve normal launch")
+        suite.expect(route([away], after: [new], response: nil) == ["new 8"] &&
+                     route([], after: [new]) == ["new 8"], "a running app can handle New Window without IPC or managed windows")
+        suite.expect(route([away], response: "{}", pids: [8, 9]) == ["normal"] &&
+                     route([], pids: []) == ["normal"], "no PID guessing for ambiguous or closed apps")
+        suite.expect(route([window("copy", pid: 99), window("pad", scratch: true)], after: [new],
+                           managedNewWindow: true) == ["new 8"],
+                     "neither a scratchpad nor another installation is used as the managed target")
     }
 
     private static func spotlightLayout(_ suite: TestSuite) {

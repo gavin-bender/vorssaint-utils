@@ -3,7 +3,7 @@
 import AppKit
 import OSLog
 
-/// Routes only application rows. Explicit window results keep their own destination.
+/// Handles explicit Shift–Return requests. Ordinary app opens bypass OmniWM entirely.
 struct BeaconWorkspaceLaunch {
     let display: CGDirectDisplayID
     let bundleID: String
@@ -50,22 +50,20 @@ struct BeaconWorkspaceLaunch {
 
     /// False hands the launch back to Launch Services. Once a request succeeds
     /// never reopen the app again, even if window registration is delayed.
-    func perform(savedDisplay: String? = nil) -> Bool {
-        let args = ["query", "displays", "--display", "display:\(display)", "--fields", "active-workspace"]
-        guard display != 0, let data = savedDisplay ?? command(args),
-              let reply = try? JSONDecoder().decode(Reply.self, from: Data(data.utf8)), reply.ok,
-              let displays = reply.result.payload.displays,
+    func perform() -> Bool {
+        // Without IPC there is no placement information, but a single
+        // matching process can still handle its own New Window command.
+        guard display != 0,
+              let displays = query(["displays", "--display", "display:\(display)",
+                                    "--fields", "active-workspace"])?.displays,
               displays.count == 1, let target = displays.first?.activeWorkspace,
-              let before = windows() else { return false }
-        let regular = before.filter { !$0.isScratchpad }
-        if let local = regular.first(where: { $0.workspace.id == target.id }) {
-            return command(["window", "focus", local.id]) != nil
+              let before = windows(),
+              let owner = before.first(where: { !$0.isScratchpad }) else {
+            guard pids.count == 1, let pid = pids.first else { return false }
+            return requestWindow(pid)
         }
-        guard let remote = regular.first else { return false }
-        let pid = remote.pid
-        // Prefer the window manager's trusted, PID-scoped File > New Window
-        // action. Older OmniWM builds and apps with other menus use the fallback.
-        guard command(["window", "new-window", remote.id]) != nil || requestWindow(pid) else { return false }
+        let pid = owner.pid
+        guard command(["window", "new-window", owner.id]) != nil || requestWindow(pid) else { return false }
 
         // Some apps create alongside their last window. Move only a single
         // new window of that process, and require continuity of the old IDs.
@@ -97,23 +95,6 @@ extension BeaconWorkspaceLaunch {
 
     private static let log = Logger(subsystem: "dev.gavinbender.beacon.dev", category: "Workspace")
 
-    // Both the capture and the launch run on the same serial queue. Even
-    // an immediate Return is ordered behind the initial workspace query.
-    final class Invocation {
-        let display: CGDirectDisplayID
-        fileprivate var snapshot: String?
-
-        init(display: CGDirectDisplayID) {
-            self.display = display
-            guard let cli = managerCLI() else { return }
-            queue.async { [weak self] in
-                let reply = Shell.run(cli, ["query", "displays", "--display", "display:\(display)",
-                                            "--fields", "active-workspace"], timeout: 1.5)
-                if reply.status == 0 { self?.snapshot = reply.output }
-            }
-        }
-    }
-
     private static func managerCLI() -> String? {
         if CommandLine.arguments.contains("--omniwm-host"),
            let host = NSRunningApplication(processIdentifier: getppid()),
@@ -129,19 +110,18 @@ extension BeaconWorkspaceLaunch {
         return nil
     }
 
-    static func open(url: URL, bundleID: String?, invocation: Invocation?, fallback: @escaping () -> Void) {
-        guard let bundleID = bundleID ?? Bundle(url: url)?.bundleIdentifier,
-              let display = invocation?.display ?? NSScreen.withMouse?.displayID else { return fallback() }
+    static func openNewWindow(url: URL, bundleID: String?, display: CGDirectDisplayID?,
+                              fallback: @escaping () -> Void) {
+        guard let bundleID = bundleID ?? Bundle(url: url)?.bundleIdentifier else { return fallback() }
         let apps = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
         guard !apps.isEmpty else { return fallback() }
         let path = url.resolvingSymlinksInPath().path
         let matches = apps.filter { !$0.isTerminated && $0.bundleURL?.resolvingSymlinksInPath().path == path }
-        guard !matches.isEmpty, let cli = managerCLI() else {
-            log.notice("No matching running installation or window manager for workspace launch")
-            return fallback()
-        }
-        let launch = Self(display: display, bundleID: bundleID, pids: Set(matches.map(\.processIdentifier)),
+        guard !matches.isEmpty else { return fallback() }
+        let cli = managerCLI()
+        let launch = Self(display: display ?? 0, bundleID: bundleID, pids: Set(matches.map(\.processIdentifier)),
                           command: { args in
+            guard let cli else { return nil }
             let result = Shell.run(cli, args, timeout: 2)
             if result.status != 0 {
                 log.notice("Workspace command \(args.prefix(2).joined(separator: " "), privacy: .public) returned \(result.status)")
@@ -154,8 +134,8 @@ extension BeaconWorkspaceLaunch {
             return requestNativeWindow(bundleID: bundleID, url: url)
         })
         queue.async {
-            if !launch.perform(savedDisplay: invocation?.snapshot) {
-                log.notice("Workspace launch unavailable, using normal activation")
+            if !launch.perform() {
+                log.notice("New window unavailable, using normal activation")
                 DispatchQueue.main.async { fallback() }
             }
         }

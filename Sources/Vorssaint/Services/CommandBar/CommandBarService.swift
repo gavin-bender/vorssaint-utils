@@ -353,11 +353,6 @@ final class CommandBarService: ObservableObject {
         // prepared, so keys typed right after the shortcut wait in this app
         // for the field instead of reaching the app in front.
         let reopening = isVisible
-        #if BEACON
-        if !reopening {
-            launchInvocation = NSScreen.withMouse.map { BeaconWorkspaceLaunch.Invocation(display: $0.displayID) }
-        }
-        #endif
         if !reopening { claimKeyboard(with: panel) }
         if AppFeature.textSnippets.isAvailable {
             TextSnippetService.shared.setCommandBarVisible(true)
@@ -993,9 +988,6 @@ final class CommandBarService: ObservableObject {
     /// Closing the bar wipes both before the row's own closure gets to work,
     /// so they are handed over here instead of being read back from a panel
     /// that is already gone.
-    #if BEACON
-    private(set) var launchInvocation: BeaconWorkspaceLaunch.Invocation?
-    #endif
     private(set) var queryWhenRun = ""
     private(set) var selectionWhenRun = ""
 
@@ -2915,11 +2907,7 @@ final class CommandBarService: ObservableObject {
         }
     }
 
-    private func finish(_ entry: CommandBarEntry, value: Int?) {
-        #if BEACON
-        if !isVisible { launchInvocation = nil }
-        defer { launchInvocation = nil }
-        #endif
+    private func finish(_ entry: CommandBarEntry, value: Int?, afterDismissal: (() -> Void)? = nil) {
         recordUsage(of: entry)
         // Handed over before hiding, which wipes the field and the selection.
         queryWhenRun = query
@@ -2934,7 +2922,7 @@ final class CommandBarService: ObservableObject {
         // gives it a reaction of its own, which takes this one's place: it
         // waits a moment for one, as Keep Awake's arrives just after.
         NotchService.shared.reactMascot(.celebrate, after: 0.3)
-        entry.run(value)
+        if let afterDismissal { afterDismissal() } else { entry.run(value) }
     }
 
     // MARK: - Clipboard paste
@@ -3634,6 +3622,18 @@ final class CommandBarService: ObservableObject {
                 self.stepBack()
                 return nil
             case kVK_Return, kVK_ANSI_KeypadEnter:
+                #if BEACON
+                if navigationModifiers == [.shift], case .search = self.mode,
+                   let entry = self.selectedEntry, let app = self.installedApp(for: entry) {
+                    guard !event.isARepeat else { return nil }
+                    let display = panel.screen?.displayID ?? NSScreen.withMouse?.displayID
+                    self.finish(entry, value: nil) {
+                        BeaconWorkspaceLaunch.openNewWindow(url: app.url, bundleID: app.bundleID,
+                                                            display: display) { entry.run(nil) }
+                    }
+                    return nil
+                }
+                #endif
                 self.runSelected()
                 return nil
             case kVK_UpArrow:

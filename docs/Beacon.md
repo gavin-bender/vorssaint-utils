@@ -6,9 +6,9 @@ The display under the pointer when search opens stays selected for the session. 
 
 “Search or Ask” uses the Command Bar’s local answers. Type an app name and press Return to open it. Use Down in an empty field for suggestions and categories, Command–K for actions, and Escape to back out. Try `100 km to mi` or `2+2*3`. In Command Bar settings, select file search folders, add links or scripts, or change the shortcut. Switch off **Spotlight appearance and island animation** to restore the original Command Bar presentation. Compact mode controls whether an empty search opens with suggestions.
 
-With local IPC enabled in OmniWM, selecting an app focuses its most recent window on the launcher’s workspace. If all its regular windows are elsewhere, Beacon asks for a new window here. Choosing a specific window still jumps to that window. Apps without managed windows open normally.
+**Enter** opens or activates the selected app normally, even if that takes you to another workspace. **Shift–Enter** requests a new window on the search display’s current workspace, even when the app already has a window there. Clicking an app opens it normally. Selecting a specific window still goes to that window.
 
-OmniWM handles **File → New Window** for managed apps using its Accessibility access. Zed and VS Code also have command-line support. Safari, Chrome, Finder, Terminal and TextEdit can use macOS Automation, which may prompt on first use. If IPC is unavailable or the app has no supported new-window action, Beacon uses normal activation, which may switch workspaces.
+With local IPC enabled, OmniWM handles **File → New Window** and can move a newly created window back to the workspace where you pressed Shift–Enter. Without IPC, Beacon can still request a new window directly, but the app controls placement. Zed and VS Code also have command-line support. Safari, Chrome, Finder, Terminal and TextEdit can use macOS Automation, which may prompt on first use. Apps that are closed or have no supported new-window action open normally.
 
 Clipboard capture and automatic snippet expansion start off. When bundled, Beacon starts with OmniWM Dev and uses its Accessibility grant. A standalone build needs its own grant for window and menu searches. Avoid running both at once.
 

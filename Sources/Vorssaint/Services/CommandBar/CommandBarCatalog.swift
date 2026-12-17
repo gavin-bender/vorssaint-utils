@@ -1049,19 +1049,10 @@ enum CommandBarCatalog {
                 isActive: isRunning,
                 revealPath: app.url.path,
                 run: { _ in
-                    let openNormally = {
-                        NSWorkspace.shared.openApplication(at: app.url,
-                                                           configuration: NSWorkspace.OpenConfiguration()) { _, error in
-                            if error != nil { DispatchQueue.main.async { NSSound.beep() } }
-                        }
+                    NSWorkspace.shared.openApplication(at: app.url,
+                                                       configuration: NSWorkspace.OpenConfiguration()) { _, error in
+                        if error != nil { DispatchQueue.main.async { NSSound.beep() } }
                     }
-                    #if BEACON
-                    BeaconWorkspaceLaunch.open(url: app.url, bundleID: app.bundleID,
-                                               invocation: CommandBarService.shared.launchInvocation,
-                                               fallback: openNormally)
-                    #else
-                    openNormally()
-                    #endif
                 })
         }
     }
