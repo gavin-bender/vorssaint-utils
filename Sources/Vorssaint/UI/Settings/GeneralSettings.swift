@@ -46,36 +46,38 @@ struct GeneralSettings: View {
 
     private var basicsCard: some View {
         SettingsCard {
-            SettingsRow(symbol: "laptopcomputer", title: l10n.s.launchAtLogin,
-                        caption: text.launchAtLoginCaption) {
-                HStack {
-                    if loginPending { ProgressView().controlSize(.small) }
-                    // Waiting on approval it is still registered, so it reads on and
-                    // switching it off unregisters it, which also clears the note.
-                    Toggle(l10n.s.launchAtLogin, isOn: Binding(
-                        get: { loginRegistration != .off },
-                        set: { setLaunchAtLogin($0) }
-                    ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .disabled(loginPending)
+            if !AppInfo.isHostedByOmniWM {
+                SettingsRow(symbol: "laptopcomputer", title: l10n.s.launchAtLogin,
+                            caption: text.launchAtLoginCaption) {
+                    HStack {
+                        if loginPending { ProgressView().controlSize(.small) }
+                        // Waiting on approval it is still registered, so it reads on and
+                        // switching it off unregisters it, which also clears the note.
+                        Toggle(l10n.s.launchAtLogin, isOn: Binding(
+                            get: { loginRegistration != .off },
+                            set: { setLaunchAtLogin($0) }
+                        ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .disabled(loginPending)
+                    }
                 }
-            }
-            if loginRegistration == .needsApproval {
-                Text(l10n.s.launchAtLoginNeedsApproval)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button(l10n.s.permissionOpenSettings) {
-                    SMAppService.openSystemSettingsLoginItems()
+                if loginRegistration == .needsApproval {
+                    Text(l10n.s.launchAtLoginNeedsApproval)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(l10n.s.permissionOpenSettings) {
+                        SMAppService.openSystemSettingsLoginItems()
+                    }
+                } else if let loginError {
+                    Text(loginError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-            } else if let loginError {
-                Text(loginError)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
+                Divider()
             }
-            Divider()
             SettingsRow(symbol: "globe", title: l10n.s.languageLabel) {
                 Picker(l10n.s.languageLabel, selection: $l10n.language) {
                     ForEach(AppLanguage.allCases) { language in
@@ -160,6 +162,7 @@ struct GeneralSettings: View {
     // quietly; only a change makes it wait. A read that replaces a change's
     // answer runs after that change, so it frees the switch too.
     private func refreshLaunchAtLogin() {
+        guard !AppInfo.isHostedByOmniWM else { return }
         let requestID = UUID()
         loginRefreshID = requestID
         LaunchAtLogin.refresh { registration in

@@ -1736,7 +1736,41 @@ enum NotchTests {
                "stopping the island releases its shortcut")
     }
 
+    private static func cameraIsland(_ suite: TestSuite) {
+        let screen = CGRect(x: -1800, y: 40, width: 1800, height: 1182)
+        let island = NotchGeometry(screen: screen, safeAreaTop: 47.5, cameraWidth: 70, menuBarHeight: 54,
+                                   silhouette: .capsule, islandCenter: -899)
+        let idle = island.frame(for: island.bareCutout)
+        suite.expect(island.cameraIsland && island.isNotched && !island.floats && island.floatingGap == 0,
+                     "a detached camera gets a capsule without losing its real camera exclusion")
+        suite.expect(idle.midX == -899 && idle.maxY == screen.maxY - 5 && idle.minY <= screen.maxY - 47.5,
+                     "floating camera aligns with the physical gap and covers its bottom")
+        suite.expect(island.safeContentTop > 47.5 && island.headerCameraGap >= 70,
+                     "open content and wing controls clear the physical island")
+        let notch = NotchGeometry(screen: screen, safeAreaTop: 38, cameraWidth: 174, islandCenter: -900)
+        suite.expect(!notch.cameraIsland && notch.floatingGap == nil && notch.floatingDrop == 0,
+                     "a traditional notch still meets the display edge")
+        let domain = "test.beacon.island.\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: domain)!
+        defer { d.removePersistentDomain(forName: domain) }
+        var settings = Defaults.registeredDefaults
+        for feature in AppFeature.allCases { settings[feature.availabilityKey] = BeaconIslandProfile.features.contains(feature) }
+        settings.merge(BeaconIslandProfile.preferences) { _, value in value }
+        d.setPersistentDomain(settings, forName: domain)
+        suite.expect(NotchSupport.controls(in: d).contains(.commandBar),
+                     "the island controls provide a direct route to Beacon search")
+        suite.expect(NotchSupport.isEnabled(in: d) && d.bool(forKey: DefaultsKey.notchLiquidGlassEnabled),
+                     "Beacon enables the native Dynamic Island and its Liquid Glass surface")
+        suite.expect(NotchModule.allCases.allSatisfy { $0.isAvailable(in: d) } &&
+                     AppFeature.dynamicIslandExtensions.allSatisfy { $0.isAvailable(in: d) },
+                     "all island sections and extensions are available in Beacon")
+        suite.expect(!d.bool(forKey: DefaultsKey.notchAgentsEnabled) &&
+                     !d.bool(forKey: DefaultsKey.notchNotificationsEnabled) &&
+                     !d.bool(forKey: DefaultsKey.notchCalendarEnabled), "private sources stay opt-in")
+    }
+
     static func run(_ suite: TestSuite) {
+        cameraIsland(suite)
         shortcutContracts(suite)
         let previewStrip: CGFloat = 37
         suite.expect(NotchTranslucentTint.opacity(atDepth: previewStrip, stripHeight: previewStrip,

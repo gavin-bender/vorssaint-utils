@@ -206,6 +206,40 @@ final class NotchService: ObservableObject {
     private var captureHover: ((Bool) -> Void)?
     private var captureClosesOnCollapse = false
     private var inside = false
+    private var yieldingToSearch = false
+    private var searchRestore: DispatchWorkItem?
+
+    /// Temporarily withdraw the presentation, not its services. Timers,
+    /// downloads, music and other activity keep their own lifetimes.
+    func yieldToSearch(_ active: Bool) {
+        searchRestore?.cancel()
+        searchRestore = nil
+        if active {
+            guard !yieldingToSearch else { return }
+            yieldingToSearch = true
+            hoverWork?.cancel()
+            hoverWork = nil
+            inside = false
+            if expanded || peeking || noticeExpanded { collapse() }
+            removeScreenEdgeClickMonitors()
+            removeHoverExitMonitors()
+            removeHiddenHoverMonitors()
+            windowHost?.cancelRelocation()
+            windowHost?.hide(animated: false)
+            closeMirrors()
+        } else if yieldingToSearch {
+            let restore = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.yieldingToSearch = false
+                self.searchRestore = nil
+                guard self.running, !self.suspended else { return }
+                self.refreshPresentation(animated: false)
+            }
+            searchRestore = restore
+            let delay = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.0 : 0.2
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: restore)
+        }
+    }
     private var hoverEmphasized = false
     private var activitySelection = NotchActivitySelection()
     private var activityPickerMenuOpen = false
@@ -1098,7 +1132,7 @@ final class NotchService: ObservableObject {
     var presentationWindow: NSPanel? { panel }
     /// User actions can open the island even when automatic full-screen feedback is hidden.
     var acceptsUserInteraction: Bool {
-        running && !suspended && panel != nil
+        running && !suspended && !yieldingToSearch && panel != nil
             && windowHost?.isConcealedForMissionControl != true
     }
     var acceptsSystemFeedback: Bool {
@@ -1417,6 +1451,7 @@ final class NotchService: ObservableObject {
     func open(_ module: NotchModule? = nil, pinned: Bool = false, takeFocus: Bool = true,
               appPanel: Bool = false, metric: MetricDetailKind? = nil, feedback: Bool = true, sections: Bool = false) {
         guard NotchSupport.isEnabled(), !suspended else { return }
+        guard !yieldingToSearch else { return }
         // The capture controls cover the open page and hold collapsing off, so
         // an island opened now would wait behind them and open by itself once
         // they end. Like a click on the closed island, opening expands them.
@@ -1555,7 +1590,7 @@ final class NotchService: ObservableObject {
     }
 
     func hover(_ entered: Bool) {
-        guard running, !suspended, !hiddenAtRestInFullscreen || watchesHiddenHover else { removeHoverExitMonitors(); return }
+        guard running, !suspended, !yieldingToSearch, !hiddenAtRestInFullscreen || watchesHiddenHover else { removeHoverExitMonitors(); return }
         let point = NSEvent.mouseLocation
         let wasInside = inside
         let showedPicker = showsCompactActivityPicker
@@ -2622,6 +2657,10 @@ final class NotchService: ObservableObject {
     }
 
     func refreshPresentation(animated: Bool = true, transitionContent: NotchContentTransition = .none) {
+        guard !yieldingToSearch else {
+            windowHost?.hide(animated: false)
+            return
+        }
         // A notice with a new reading, or the music strip naming its song,
         // fits its new width in place.
         let fitsInPlace = noticeFitsInPlace && notice != nil && !noticeExpanded
@@ -2778,7 +2817,7 @@ final class NotchService: ObservableObject {
             hoverWork?.cancel(); hoverWork = nil
             removeHoverExitMonitors()
         }
-        guard running, !suspended, watchesHiddenHover, windowHost != nil else {
+        guard running, !suspended, !yieldingToSearch, watchesHiddenHover, windowHost != nil else {
             removeHiddenHoverMonitors()
             return
         }
@@ -3181,7 +3220,7 @@ final class NotchService: ObservableObject {
     /// it shows closed. The copies are drawn for their own displays, a
     /// capsule or a notch, and they take no part in hovering or notices.
     private func syncMirrors() {
-        guard showsOnAllDisplays, running, !suspended, windowHost != nil else { closeMirrors(); return }
+        guard showsOnAllDisplays, running, !suspended, !yieldingToSearch, windowHost != nil else { closeMirrors(); return }
         let screens = NSScreen.screens
         for (id, mirror) in mirrors where !screens.contains(where: { $0.notchDisplayID == id }) {
             mirror.host.close()
@@ -3551,6 +3590,16 @@ final class NotchService: ObservableObject {
         fallback?()
     }
 
+    private static func islandCenter(on screen: NSScreen) -> CGFloat? {
+        #if BEACON
+        guard let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea,
+              right.minX > left.maxX, CGDisplayIsBuiltin(screen.notchDisplayID) != 0 else { return nil }
+        return (left.maxX + right.minX) / 2
+        #else
+        return nil
+        #endif
+    }
+
     private func updateScreen() {
         let screens = NSScreen.screens
         menuBarMeasurements.retainDisplays(screens.map(\.notchDisplayID))
@@ -3615,7 +3664,8 @@ final class NotchService: ObservableObject {
                              capsuleFit: NotchCapsuleFit.current(),
                              hideMenuBarGap: UserDefaults.standard.bool(forKey: DefaultsKey.notchHideMenuBarGap),
                              outline: UserDefaults.standard.bool(forKey: DefaultsKey.notchOutlineEnabled),
-                             barEdge: 1 / max(1, screen.backingScaleFactor))
+                             barEdge: 1 / max(1, screen.backingScaleFactor),
+                             islandCenter: Self.islandCenter(on: screen))
     }
 
     private func updateFullscreenVisibility(displayID: CGDirectDisplayID) {
@@ -3981,7 +4031,7 @@ final class NotchService: ObservableObject {
     }
 
     private func handleGesture(_ event: NSEvent) -> Bool {
-        guard running, !suspended, NotchGestureSupport.isEnabled(), let panel,
+        guard running, !suspended, !yieldingToSearch, NotchGestureSupport.isEnabled(), let panel,
               !trackingMenu, captureControls == nil, !heldDrag,
               event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else {
             gesture = NotchGestureSupport()

@@ -88,7 +88,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         // Finish the on-disk rename for installs carried over from a pre-2.5
         // build, or retire a leftover old-named bundle. Returns true when we are
         // quitting to relaunch under the new name, so skip the rest of startup.
+        #if !BEACON
         if BundleMigration.run() { return }
+        #endif
 
         DispatchQueue.global(qos: .utility).async {
             RecorderGIFWorkspace.sweep()
@@ -103,7 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         // choice is the last thing the user expressed in the app; startup
         // never turns the item off. It runs off the main thread, since
         // Service Management can stall while answering (issue #2539).
-        LaunchAtLogin.repairAtStartup()
+        if !AppInfo.isHostedByOmniWM { LaunchAtLogin.repairAtStartup() }
 
         // Switch back on any display a previous run left off. A run that ends
         // without putting one back leaves a screen dark with no app around to
@@ -120,8 +122,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
         statusController = StatusItemController()
         statusController.onLeftClick = { [weak self] in
+            #if BEACON
+            if AppFeature.commandBar.isAvailable {
+                CommandBarService.shared.toggle()
+            } else {
+                self?.openSettingsWindow()
+            }
+            #else
             self?.captureStatusClick()
             self?.toggleMainPopover()
+            #endif
         }
         statusController.onRightClick = { [weak self] button in
             if AppFeature.keepAwake.isAvailable
@@ -212,7 +222,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             .sink { [weak self] _ in self?.installMainMenu() }
             .store(in: &cancellables)
 
+        #if !BEACON
         let defaults = UserDefaults.standard
+        #endif
         // Whatever opens a window at startup waits for the next turn of the
         // run loop, so the menu bar icon is on screen first. A start that goes
         // wrong after this point then leaves the app reachable instead of
@@ -222,6 +234,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         let skipStartupWindows = startupOfPreviousRunDidNotFinish
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            #if BEACON
+            guard !skipStartupWindows, !AppInfo.isHostedByOmniWM else { return }
+            if AppFeature.commandBar.isAvailable {
+                CommandBarService.shared.show()
+            } else {
+                self.openSettingsWindow()
+            }
+            #else
             #if VORSSAINT_DEVELOPMENT
             if CommandLine.arguments.contains("--preview-notch-tour") {
                 self.showUpdateHighlights(isReview: true)
@@ -257,6 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 self.recoverStatusItemAfterUpdate(previousVersion: previousVersion)
                 self.presentUpdateIntros()
             }
+            #endif
         }
     }
 
@@ -376,6 +397,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             Self.menuBarLog.log("reopen ignored from \(ReopenRequestSupport.logName(requester), privacy: .public)")
             return false
         }
+        #if BEACON
+        if !flag, AppFeature.commandBar.isAvailable {
+            CommandBarService.shared.show()
+            return false
+        }
+        #endif
         if let window = supportIntroWindow ?? whatsNewWindow {
             sender.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
@@ -1664,6 +1691,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             menu.addItem(.separator())
         }
 
+        #if BEACON
+        if AppFeature.notch.isAvailable {
+            let island = NSMenuItem(title: FeatureStrings.notch(L10n.shared.language).title,
+                                    action: #selector(menuIslandSettings), keyEquivalent: "")
+            island.target = self
+            menu.addItem(island)
+        }
+        #endif
         let settingsItem = NSMenuItem(title: strings.menuSettings, action: #selector(menuOpenSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
@@ -1716,7 +1751,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         KeepAwakeManager.shared.activate(minutes: sender.tag)
     }
 
+    #if BEACON
+    func openHostedSettings() {
+        if CommandBarService.shared.isVisible { CommandBarService.shared.hide() }
+        if settingsWindow == nil, AppFeature.commandBar.isAvailable {
+            SettingsRouter.shared.page = .commandBar
+        }
+        openSettingsWindow()
+    }
+
+    @objc private func menuIslandSettings() {
+        SettingsRouter.shared.page = .notch
+        openSettingsWindow()
+    }
+    #endif
+
     @objc private func menuOpenSettings() {
+        #if BEACON
+        if AppFeature.commandBar.isAvailable { SettingsRouter.shared.page = .commandBar }
+        #endif
         openSettingsWindow()
     }
 
@@ -1879,11 +1932,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             window.delegate = self
             settingsWindow = window
         }
-        settingsWindow?.title = L10n.shared.s.settingsTitle
+        settingsWindow?.title = AppInfo.isHostedByOmniWM ? "Vorssaint settings" : L10n.shared.s.settingsTitle
         if let window = settingsWindow {
             positionSettingsWindow(window, force: createdWindow, on: targetScreen)
         }
-        if !settingsKeepsAppRegular {
+        if !AppInfo.isHostedByOmniWM, !settingsKeepsAppRegular {
             settingsKeepsAppRegular = true
             WindowActivationPolicy.retain()
         }

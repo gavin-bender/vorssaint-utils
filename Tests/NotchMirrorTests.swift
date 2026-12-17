@@ -77,6 +77,7 @@ enum NotchMirrorContract {
     }
 
     class State {
+        var yieldingToSearch = false
         var showsOnAllDisplays = true, running = true, suspended = false
         var windowHost: Host? = Host()
         var mirrorHeldForArrival: CGDirectDisplayID?

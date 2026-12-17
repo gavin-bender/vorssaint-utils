@@ -28,12 +28,14 @@ trap 'exit 1' INT TERM HUP
 
 # Flags: --dev builds the local-only "Vorssaint (Developer)" variant (its own
 # bundle id, so it coexists with the official app); --install puts it in /Applications.
+BEACON=0
 DEV=0
 INSTALL=0
 TEST=0
 TEST_ARGS=()
 for arg in "$@"; do
     case "$arg" in
+        --beacon)  BEACON=1 ;;
         --dev)     DEV=1 ;;
         --install) INSTALL=1 ;;
         --test)    TEST=1 ;;
@@ -42,7 +44,18 @@ for arg in "$@"; do
     esac
 done
 
-if (( DEV )); then
+if (( BEACON )); then
+    if (( INSTALL || DEV )); then
+        echo "Use --beacon alone to stage an independent local launcher." >&2
+        exit 2
+    fi
+    APP_NAME="Beacon"
+    EXECUTABLE="Beacon"
+    APP_BUNDLE_ID="dev.gavinbender.beacon.dev"
+    BUILD_VARIANT_FLAGS=(-D BEACON -D VORSSAINT_DEVELOPMENT)
+    APP_OPTIMIZATION_FLAGS=(-Onone)
+    BUILD_CONFIGURATION="Beacon"
+elif (( DEV )); then
     APP_NAME="Vorssaint (Developer)"
     EXECUTABLE="VorssaintDeveloper"
     APP_BUNDLE_ID="com.vorssaint.utils.dev"
@@ -276,6 +289,8 @@ if (( TEST )); then
         Sources/Vorssaint/Services/Notch/NotchWatchSupport.swift
         Sources/Vorssaint/Core/NotchMascotStrings.swift
         Sources/Vorssaint/Services/Notch/NotchMascotSupport.swift
+        Sources/Vorssaint/Services/CommandBar/CommandBarSpotlightLayout.swift
+        Sources/Vorssaint/Services/CommandBar/BeaconWorkspaceLaunch.swift
         Sources/Vorssaint/Services/CommandBar/CommandBarDropletMotion.swift
         Sources/Vorssaint/Services/Notch/NotchFileToolsSupport.swift
         Sources/Vorssaint/Services/Notch/NotchDownloadSupport.swift
@@ -602,7 +617,7 @@ fi
 
 echo "▸ Compiling ($BUILD_CONFIGURATION) against $(basename "$SDK")…"
 APP_SOURCES=(Sources/Vorssaint/**/*.swift)
-if (( ! DEV )); then
+if (( ! DEV && ! BEACON )); then
     # A release starts from an empty build directory, so nothing an earlier
     # build left behind (an old icon catalog, a staged bundle) can reach it.
     # Only the compiler's incremental records stay: they rebuild whatever
@@ -623,6 +638,39 @@ swiftc "${APP_OPTIMIZATION_FLAGS[@]}" -incremental -enable-batch-mode -j "$(sysc
     "${BUILD_VARIANT_FLAGS[@]}" \
     "${APP_SOURCES[@]}" -o "build/$EXECUTABLE"
 
+echo "▸ Compiling Now Playing adapter…"
+swiftc -O -target "$TARGET" -sdk "$SDK" "${SDK_COMPAT_FLAGS[@]}" -emit-library \
+    -module-name VorssaintNowPlaying \
+    Sources/NowPlayingAdapter/NowPlayingAdapter.swift \
+    Sources/NowPlayingAdapter/NowPlayingQueue.swift \
+    Sources/NowPlayingAdapter/NowPlayingSelection.swift \
+    Sources/Vorssaint/Services/Notch/NotchPlaybackSource.swift \
+    Sources/Vorssaint/Services/Notch/NotchPlaybackCommand.swift \
+    -o "build/$NOW_PLAYING_ADAPTER"
+
+if (( BEACON )); then
+    # A local launcher. No installer, login registration, privileged helper or signing setup.
+    STAGE_TMP="$(mktemp -d)"
+    STAGE="$STAGE_TMP/Beacon.app"
+    mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources" build/stage.noindex
+    cp build/Beacon "$STAGE/Contents/MacOS/Beacon"
+    sed -e "s/com.vorssaint.utils/$APP_BUNDLE_ID/g" -e 's/Vorssaint/Beacon/g' Resources/Info.plist > "$STAGE/Contents/Info.plist"
+    mkdir -p "$STAGE/Contents/Frameworks"
+    cp "build/$NOW_PLAYING_ADAPTER" "$STAGE/Contents/Frameworks/"
+    codesign --force --sign - "$STAGE/Contents/Frameworks/$NOW_PLAYING_ADAPTER"
+    cp LICENSE Resources/agent-prices.json Resources/now-playing.pl CHANGELOG.md "$STAGE/Contents/Resources/"
+    for assets in Resources/*.lproj(N) Resources/Images Resources/Gifs; do
+        if [[ -d "$assets" ]]; then ditto "$assets" "$STAGE/Contents/Resources/${assets:t}"; fi
+    done
+    swift Tools/BeaconIcon.swift "$STAGE_TMP/AppIcon.iconset" "$STAGE/Contents/Resources"
+    iconutil -c icns "$STAGE_TMP/AppIcon.iconset" -o "$STAGE/Contents/Resources/AppIcon.icns"
+    codesign --force --sign - "$STAGE"
+    ditto --noextattr --noqtn "$STAGE" build/stage.noindex/Beacon.app
+    codesign --verify --deep --strict build/stage.noindex/Beacon.app
+    echo "✓ Bundle ready at build/stage.noindex/Beacon.app"
+    exit 0
+fi
+
 echo "▸ Compiling protected fan helper…"
 swiftc -O -target "$TARGET" -sdk "$SDK" "${SDK_COMPAT_FLAGS[@]}" "${BUILD_VARIANT_FLAGS[@]}" \
     Sources/Vorssaint/Services/FanControl/FanControlSupport.swift \
@@ -634,15 +682,7 @@ swiftc -O -target "$TARGET" -sdk "$SDK" "${SDK_COMPAT_FLAGS[@]}" "${BUILD_VARIAN
     -o "build/$FAN_HELPER_ID"
 "build/$FAN_HELPER_ID" --selftest
 
-echo "▸ Compiling Now Playing adapter…"
-swiftc -O -target "$TARGET" -sdk "$SDK" "${SDK_COMPAT_FLAGS[@]}" -emit-library \
-    -module-name VorssaintNowPlaying \
-    Sources/NowPlayingAdapter/NowPlayingAdapter.swift \
-    Sources/NowPlayingAdapter/NowPlayingQueue.swift \
-    Sources/NowPlayingAdapter/NowPlayingSelection.swift \
-    Sources/Vorssaint/Services/Notch/NotchPlaybackSource.swift \
-    Sources/Vorssaint/Services/Notch/NotchPlaybackCommand.swift \
-    -o "build/$NOW_PLAYING_ADAPTER"
+
 
 echo "▸ Generating app icon…"
 swift Tools/MakeIcon.swift build/AppIcon.iconset

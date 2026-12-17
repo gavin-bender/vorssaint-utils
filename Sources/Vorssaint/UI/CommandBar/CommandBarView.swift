@@ -4,6 +4,74 @@
 import AppKit
 import SwiftUI
 
+/// Use the same progress as the AppKit panel for the glass, rim and mask.
+private struct CommandBarSurface: ViewModifier {
+    let shownAs: CommandBarPresentation
+    let islandLayout: CommandBarSpotlightLayout?
+    let compact: Bool
+    @ObservedObject var morph: CommandBarSpotlightMorph
+    private var expansion: CGFloat { morph.expansion }
+
+    private var radius: CGFloat { islandLayout?.cornerRadius(expansion: expansion) ?? 22 }
+
+    func body(content: Content) -> some View {
+        content
+            .frame(height: compact ? morph.returnHeight ?? islandLayout?.compactHeight : nil, alignment: .top)
+            .background(backdrop)
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @ViewBuilder private var spotlightBackdrop: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        if reduceTransparency {
+            shape.fill(islandLayout?.joinsCamera == true ? Color.black : Color(white: 0.075))
+        } else {
+            ZStack {
+                if #available(macOS 26, *) {
+                    Color.clear
+                        .glassEffect(.regular, in: shape)
+                        .materialActiveAppearance(.active)
+                } else {
+                    HUDBackdrop(cornerRadius: radius, contrast: .high)
+                }
+                let shade = 0.28 + 0.20 * Double(expansion)
+                shape.fill(Color.black.opacity(shade))
+                shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.18), .clear, .white.opacity(0.21)],
+                                                  startPoint: .topLeading, endPoint: .bottomTrailing),
+                                   lineWidth: 0.75)
+                if let layout = islandLayout, layout.joinsCamera {
+                    // Paint over both the refracted backdrop and the specular
+                    // rim. The upper band must be pure black, even above white
+                    // menu widgets. Only the lower portion reveals the glass.
+                    VStack(spacing: 0) {
+                        Color.black.frame(height: layout.blackBandHeight)
+                        LinearGradient(colors: [.black, .black.opacity(0.88), .black.opacity(0.36), .clear],
+                                       startPoint: .top, endPoint: .bottom)
+                            .frame(height: 48)
+                    }
+                    .frame(maxHeight: .infinity, alignment: .top)
+                }
+            }
+            .environment(\.colorScheme, .dark)
+            .environment(\.appearsActive, true)
+            .allowsHitTesting(false)
+        }
+    }
+
+    /// Out of the island the bar is the island's: black, or the open island's
+    /// own surface, and dark like it.
+    @ViewBuilder private var backdrop: some View {
+        switch shownAs {
+        case .spotlight: spotlightBackdrop
+        case .window: HUDBackdrop(cornerRadius: 22, contrast: .high)
+        case .droplet: RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.black)
+        case .island: Color.clear
+        }
+    }
+}
+
 /// The command bar's face: one field, one list. Reads top to bottom with no
 /// chrome to learn; every row is icon, name in plain words, where it lives,
 /// and its shortcut so the bar teaches the faster way while being used.
@@ -119,15 +187,12 @@ struct CommandBarView: View {
     private var text: CommandBarFeatureStrings { FeatureStrings.commandBar(l10n.language) }
 
     private var shownAs: CommandBarPresentation { presentation ?? service.presentation }
+    private var spotlight: Bool { shownAs == .spotlight }
+    private var islandLayout: CommandBarSpotlightLayout? { spotlight ? service.spotlightLayout : nil }
+    private var joinsCamera: Bool { islandLayout?.joinsCamera == true }
 
-    /// Out of the island the bar is the island's: black, or the open island's
-    /// own surface, and dark like it.
-    @ViewBuilder private var backdrop: some View {
-        switch shownAs {
-        case .window: HUDBackdrop(cornerRadius: 22, contrast: .high)
-        case .droplet: RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.black)
-        case .island: Color.clear
-        }
+    private var panelWidth: CGFloat {
+        spotlight ? (service.spotlightLayout?.width ?? Self.width) : Self.width
     }
 
     var body: some View {
@@ -188,10 +253,11 @@ struct CommandBarView: View {
                 footer
             }
         }
-        .frame(width: Self.width)
+        .padding(.top, islandLayout?.cameraInset ?? 0)
+        .frame(width: panelWidth)
         .environment(\.colorScheme, shownAs == .window ? colorScheme : .dark)
-        .background(backdrop)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .modifier(CommandBarSurface(shownAs: shownAs, islandLayout: islandLayout,
+                                    compact: spotlight && service.isCompactHome, morph: service.spotlightMorph))
         .onAppear {
             focusSearch()
             service.barDidAppear()
@@ -234,7 +300,7 @@ struct CommandBarView: View {
                         DragHandle()
                             .help(text.dragHint)
                     )
-            } else {
+            } else if !spotlight {
                 // Out of the island, the companion is the bar's face, and the
                 // bar stays where the island put it.
                 CommandBarMascot(service: service)
@@ -261,11 +327,13 @@ struct CommandBarView: View {
             }
             TextField(fieldPlaceholder, text: $service.query)
                 .textFieldStyle(.plain)
-                .font(.system(size: 16))
+                .font(.system(size: spotlight ? 26 : 16))
                 .focused($searchFocused)
                 .disableAutocorrection(true)
                 .accessibilityLabel(text.pageTitle)
-            if service.isCompactHome { compactHints }
+            if service.isCompactHome && !spotlight {
+                compactHints
+            }
             if !service.query.isEmpty {
                 Button {
                     service.query = ""
@@ -277,8 +345,10 @@ struct CommandBarView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.horizontal, spotlight ? 38 : 16)
+        .padding(.bottom, joinsCamera ? 28 : 0)
+        .padding(.vertical, spotlight ? 0 : 14)
+        .frame(height: spotlight ? CommandBarSpotlightLayout.fieldHeight : nil)
     }
 
     /// The collapsed bar has no footer, so the keys that still work (↓ to
@@ -410,7 +480,7 @@ struct CommandBarView: View {
             return String(format: text.argumentRangeFormat, range.lowerBound, range.upperBound)
         }
         if case .naming = service.mode { return text.aliasPlaceholder }
-        return text.searchPlaceholder
+        return spotlight && l10n.language == .enUS ? "Search or Ask" : text.searchPlaceholder
     }
 
     // MARK: - Results
@@ -449,6 +519,12 @@ struct CommandBarView: View {
                 }
             }
         }
+    }
+
+    private var listHeight: CGFloat {
+        guard spotlight, let layout = service.spotlightLayout else { return Self.listCeiling }
+        // Leave space for the field, category rail, example row and shortcut footer.
+        return min(Self.listCeiling, max(48, layout.top - layout.cameraInset - layout.visible.minY - 210))
     }
 
     private var resultsList: some View {
@@ -502,9 +578,9 @@ struct CommandBarView: View {
                 // be. A long one is pinned to its ceiling instead: asking the
                 // layout for the ideal height of a hundred rows would measure
                 // every one of them and throw the laziness away.
-                .frame(maxHeight: Self.listCeiling)
+                .frame(maxHeight: listHeight)
                 .fixedSize(horizontal: false, vertical: service.rows.count <= 14)
-                .frame(minHeight: service.rows.count > 14 ? Self.listCeiling : nil)
+                .frame(minHeight: service.rows.count > 14 ? listHeight : nil)
                 .onChange(of: service.selectedIndex) { _, index in
                     guard service.rows.indices.contains(index) else { return }
                     proxy.scrollTo(service.rows[index].id)
@@ -608,7 +684,7 @@ struct CommandBarView: View {
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isSelected ? Color.accentColor.opacity(0.14) : .clear)
+                    .fill(isSelected ? (spotlight ? Color.white.opacity(0.15) : Color.accentColor.opacity(0.14)) : .clear)
             )
         }
         .buttonStyle(.plain)
@@ -654,14 +730,14 @@ struct CommandBarView: View {
             let offsets = service.highlightOffsets(for: entry)
             if offsets.isEmpty {
                 Text(entry.title)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: spotlight ? 15 : 13, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .help(entry.title)
             } else {
                 Text(highlighted(entry.title, offsets: offsets))
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: spotlight ? 15 : 13, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -673,8 +749,8 @@ struct CommandBarView: View {
         for (index, character) in title.enumerated() {
             var piece = AttributedString(String(character))
             if offsets.contains(index) {
-                piece.foregroundColor = Color.accentColor
-                piece.font = .system(size: 13, weight: .bold)
+                piece.foregroundColor = spotlight ? .primary : Color.accentColor
+                piece.font = .system(size: spotlight ? 15 : 13, weight: .bold)
             } else {
                 piece.foregroundColor = .primary
             }
@@ -702,7 +778,7 @@ struct CommandBarView: View {
             // of names instead of a wall of repetition.
             if !entry.subtitle.isEmpty {
                 Text(entry.subtitle)
-                    .font(.system(size: 10.5))
+                    .font(.system(size: spotlight ? 12 : 10.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -764,10 +840,16 @@ struct CommandBarView: View {
 
     private var emptyState: some View {
         VStack(spacing: 9) {
-            BrandMark(width: 26, tint: markTint)
-                .opacity(0.3)
-                .frame(width: 26, height: 26)
-                .padding(.bottom, 2)
+            if spotlight {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 24))
+                    .foregroundStyle(.secondary)
+            } else {
+                BrandMark(width: 26, tint: markTint)
+                    .opacity(0.3)
+                    .frame(width: 26, height: 26)
+                    .padding(.bottom, 2)
+            }
             Text(text.noResultsTitle)
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)

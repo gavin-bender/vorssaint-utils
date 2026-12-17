@@ -56,6 +56,7 @@ enum NotchFullscreenTests {
         static func coveredDisplays() -> Set<CGDirectDisplayID> { covered }
     }
     class State {
+        var yieldingToSearch = false
         var running = true, suspended = false, hiddenInFullscreen = false
         var hoverEmphasized = false
         var panel: Bool? = true

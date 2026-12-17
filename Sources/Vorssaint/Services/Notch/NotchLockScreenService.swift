@@ -89,8 +89,10 @@ final class NotchLockScreenService {
             let surface = NotchLockScreenLayout.islandSurface(
                 in: geometry.screen, cameraWidth: geometry.bareCutout.width, cameraHeight: geometry.bareCutout.height,
                 wing: geometry.lockScreenMusicGeometry.compactActivityWingWidth)
-            frames.islandSurface = surface
-            frames.island = surface.map(NotchLockScreenLayout.islandFrame(around:))
+            let aligned = surface.map { $0.offsetBy(dx: geometry.cameraCenterX - geometry.screen.midX,
+                                                   dy: -geometry.floatingDrop) }
+            frames.islandSurface = aligned
+            frames.island = aligned.map(NotchLockScreenLayout.islandFrame(around:))
         }
         return frames
     }

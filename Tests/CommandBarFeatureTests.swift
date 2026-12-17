@@ -154,12 +154,132 @@ enum CommandBarFeatureTests {
         typealias DispatchQueue = Queue
     }
 
+    private static func workspaceLaunch(_ suite: TestSuite) {
+        let display = #"{"ok":true,"result":{"payload":{"displays":[{"activeWorkspace":{"id":"here","rawName":"3"}}]}}}"#
+        func window(_ id: String, here: Bool = false, pid: Int = 8, scratch: Bool = false) -> String {
+            let workspace = here ? #"{"id":"here","rawName":"3"}"# : #"{"id":"away","rawName":"2"}"#
+            return #"{"id":"\#(id)","pid":\#(pid),"workspace":\#(workspace),"isScratchpad":\#(scratch)}"#
+        }
+        func route(_ before: [String], after: [String]? = nil, response: String? = display,
+                   focusWorks: Bool = true, managedNewWindow: Bool = false, savedDisplay: String? = nil) -> [String] {
+            var actions = [String]()
+            var requested = false
+            let launch = BeaconWorkspaceLaunch(display: 71, bundleID: "test.app", pids: [8], command: { args in
+                if args == ["query", "displays", "--display", "display:71", "--fields", "active-workspace"] {
+                    return response
+                }
+                if args == ["query", "windows", "--bundle-id", "test.app", "--fields",
+                            "id,pid,workspace,is-scratchpad", "--sort", "mru"] {
+                    let rows = requested ? (after ?? []) : before
+                    return #"{"ok":true,"result":{"payload":{"windows":[\#(rows.joined(separator: ","))]}}}"#
+                }
+                if args.starts(with: ["window", "new-window"]) {
+                    guard managedNewWindow else { return nil }
+                    requested = true
+                }
+                actions.append(args.joined(separator: " "))
+                return focusWorks ? "" : nil
+            }, requestWindow: { pid in
+                requested = true
+                actions.append("new \(pid)")
+                return after != nil
+            })
+            if !launch.perform(savedDisplay: savedDisplay) { actions.append("normal") }
+            return actions
+        }
+        let away = window("old")
+        let local = window("local", here: true)
+        let new = window("new")
+        suite.expect(route([]) == ["normal"], "a running app with no windows reopens normally")
+        suite.expect(route([away, local, window("older", here: true)]) == ["window focus local"],
+                     "the most recent local window beats a more recent remote window")
+        suite.expect(route([local], focusWorks: false) == ["window focus local", "normal"],
+                     "a disappearing local window falls back to activation")
+        suite.expect(route([window("copy", here: true, pid: 99), window("pad", scratch: true)]) == ["normal"],
+                     "another installation and scratchpads do not trigger window creation")
+        suite.expect(route([away], after: [away, new], response: nil, managedNewWindow: true, savedDisplay: display) ==
+                     ["window new-window old", "window move-to-workspace new 3", "window navigate new"],
+                     "a workspace switch on dismissal cannot redirect a captured launch")
+        suite.expect(route([away], after: [away, new], managedNewWindow: true) ==
+                     ["window new-window old", "window move-to-workspace new 3", "window navigate new"],
+                     "OmniWM can create a new window without a second Accessibility grant")
+        suite.expect(route([away], after: [away, local]) == ["new 8", "window navigate local"],
+                     "only remote windows requests exactly one new window here")
+        suite.expect(route([away], after: [new, away]) == ["new 8", "window move-to-workspace new 3", "window navigate new"],
+                     "moves only the new window by raw workspace number when an app opens beside its old window")
+        suite.expect(route([away], after: [new, local, away]) == ["new 8"] &&
+                     route([away], after: [new]) == ["new 8"], "ambiguous or reset IDs never trigger moves")
+        suite.expect(route([away]) == ["new 8", "normal"], "unsupported apps use their normal activation")
+        suite.expect(route([away], response: nil) == ["normal"] && route([away], response: "{}") == ["normal"],
+                     "missing IPC and unreadable replies preserve normal launch")
+    }
+
+    private static func spotlightLayout(_ suite: TestSuite) {
+        let builtIn = CommandBarSpotlightLayout(
+            screen: CGRect(x: 0, y: 0, width: 1728, height: 1117),
+            visible: CGRect(x: 0, y: 60, width: 1728, height: 1013),
+            safeTop: 38, leftEdge: 810, rightEdge: 930)
+        let shrinking = [0.0, 0.25, 0.5, 0.75, 1.0].map {
+            builtIn.cornerRadius(expansion: CommandBarSpotlightLayout.interpolate(from: 1, to: 0, progress: $0))
+        }
+        suite.expect(shrinking.first == 30 && shrinking.last == builtIn.cornerRadius &&
+                     zip(shrinking, shrinking.dropFirst()).allSatisfy { $0 < $1 },
+                     "clearing a query rounds the glass progressively back to its capsule")
+        suite.expect(CommandBarSpotlightLayout.interpolate(from: 0.4, to: 0, progress: 0) == 0.4 &&
+                     CommandBarSpotlightLayout.interpolate(from: 0, to: 1, progress: 1.5) == 1,
+                     "reversals start at the current radius and settle without overshooting")
+        let field = builtIn.frame(height: builtIn.compactHeight)
+        let results = builtIn.frame(height: 540)
+        suite.expect(builtIn.source.midX == 870 && builtIn.source.width == 120
+                     && builtIn.source.minY == 1079, "native island uses the actual safe-area gap")
+        suite.expect(field.midX == 870 && field.maxY == 1112 && field.width == 536
+                     && field.maxY == results.maxY, "results expand below a stationary search field")
+        suite.expect(field.contains(builtIn.source) && results.contains(builtIn.source)
+                     && field.maxY - builtIn.cameraInset == builtIn.source.minY
+                     && field.minY == builtIn.source.minY - 80,
+                     "both sizes enclose the camera and keep every point of the input unobscured")
+        suite.expect(builtIn.blackBandHeight >= builtIn.cameraInset
+                     && builtIn.top - builtIn.blackBandHeight <= builtIn.visible.maxY,
+                     "black covers the camera and menu widgets independently of the result height")
+        let proled = CommandBarSpotlightLayout(
+            screen: CGRect(x: 0, y: 0, width: 1800, height: 1182),
+            visible: CGRect(x: 0, y: 0, width: 1800, height: 1128),
+            safeTop: 47.5, leftEdge: 865, rightEdge: 935)
+        suite.expect(proled.blackBandHeight >= 49 && proled.blackBandHeight + 48 < proled.compactHeight,
+                     "the PROLED menu band is opaque and the lower glass remains visible")
+        let side = CommandBarSpotlightLayout(
+            screen: CGRect(x: -1280, y: -300, width: 1280, height: 720),
+            visible: CGRect(x: -1210, y: -300, width: 1210, height: 696),
+            safeTop: 0, leftEdge: nil, rightEdge: nil)
+        suite.expect(side.blackBandHeight == 0 && side.source.midX == -640 && side.frame(height: side.compactHeight).midX == -640
+                     && side.frame(height: side.compactHeight).maxY == 384,
+                     "a left-side Dock does not shift the top-center origin on an external display")
+        suite.expect(builtIn.cornerRadius * 2 == builtIn.compactHeight
+                     && side.cornerRadius * 2 == side.compactHeight, "compact glass is a capsule on both displays")
+        for layout in [proled, side] {
+            let radii = [0, 0.25, 0.5, 0.75, 1].map { layout.cornerRadius(expansion: $0) }
+            suite.expect(radii.first == layout.cornerRadius && radii.last == 30
+                         && zip(radii, radii.dropFirst()).allSatisfy { $0 > $1 },
+                         "glass corners interpolate from the capsule to the results radius")
+        }
+        let narrow = CommandBarSpotlightLayout(
+            screen: CGRect(x: 1800, y: 600, width: 540, height: 440),
+            visible: CGRect(x: 1800, y: 600, width: 540, height: 440),
+            safeTop: 40, leftEdge: nil, rightEdge: nil)
+        let clamped = narrow.frame(height: 800)
+        suite.expect(clamped.width == 508 && clamped.minY == 616 && clamped.maxY == 1035 && clamped.contains(narrow.source)
+                     && narrow.visible.contains(clamped),
+                     "small displays and hidden menu bars preserve the safe area and lower margin")
+    }
+
     static func run(_ suite: TestSuite) {
         CommandBarInputSourceContract.run(suite)
         CommandBarTerminationContract.run(suite)
         CommandBarAppSortContract.run(suite)
         CommandBarKillProcessOrderContract.run(suite)
         CommandBarDropletContract.run(suite)
+        spotlightLayout(suite)
+        workspaceLaunch(suite)
         let isCodeLine: (String) -> Bool = {
             !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//")
         }

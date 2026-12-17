@@ -234,6 +234,9 @@ final class CommandBarService: ObservableObject {
     /// has not moved must not steal the selection from the keyboard.
     private var lastPointerLocation = NSPoint.zero
     private var panelScreen: NSRect?
+    private(set) var spotlightLayout: CommandBarSpotlightLayout?
+    private let spotlightMotion = CommandBarSpotlightMotion()
+    let spotlightMorph = CommandBarSpotlightMorph()
     /// The island's panel while the bar is open inside it.
     private weak var islandHost: NSPanel?
     /// Where the drop leaves the island, read as the bar takes the keyboard.
@@ -350,6 +353,11 @@ final class CommandBarService: ObservableObject {
         // prepared, so keys typed right after the shortcut wait in this app
         // for the field instead of reaching the app in front.
         let reopening = isVisible
+        #if BEACON
+        if !reopening {
+            launchInvocation = NSScreen.withMouse.map { BeaconWorkspaceLaunch.Invocation(display: $0.displayID) }
+        }
+        #endif
         if !reopening { claimKeyboard(with: panel) }
         if AppFeature.textSnippets.isAvailable {
             TextSnippetService.shared.setCommandBarVisible(true)
@@ -440,7 +448,19 @@ final class CommandBarService: ObservableObject {
     private func claimKeyboard(with panel: NSPanel) {
         CommandBarDroplet.shared.cancel()
         dropSource = nil
-        let style = NotchMascotSupport.commandBarStyle()
+        spotlightMotion.cancel()
+        spotlightLayout = nil
+        if UserDefaults.standard.bool(forKey: DefaultsKey.commandBarSpotlight),
+           let screen = NSScreen.withMouse ?? NSScreen.screens.first {
+            spotlightLayout = CommandBarSpotlightLayout(
+                screen: screen.frame, visible: screen.visibleFrame, safeTop: screen.safeAreaInsets.top,
+                leftEdge: screen.auxiliaryTopLeftArea?.maxX, rightEdge: screen.auxiliaryTopRightArea?.minX)
+        }
+        #if BEACON
+        if spotlightLayout != nil { NotchService.shared.yieldToSearch(true) }
+        #endif
+        panel.level = spotlightLayout?.joinsCamera == true ? CommandBarSpotlightMotion.level : .floating
+        let style = spotlightLayout == nil ? NotchMascotSupport.commandBarStyle() : nil
         if style == .island, let host = NotchService.shared.presentCommandBar() {
             islandHost = host
             presentation = .island
@@ -448,12 +468,12 @@ final class CommandBarService: ObservableObject {
             return
         }
         dropSource = style == .droplet ? NotchService.shared.commandBarDropSource() : nil
-        presentation = dropSource == nil ? .window : .droplet
+        presentation = spotlightLayout != nil ? .spotlight : (dropSource == nil ? .window : .droplet)
         // A drop takes the bar's shape on the way back, so the window goes at
         // once instead of fading over it. Out of the island the bar is flat
         // black like the island, with no shadow to appear as the drop hands
         // over or to vanish as it folds back.
-        panel.animationBehavior = dropSource == nil ? .default : .none
+        panel.animationBehavior = presentation == .window ? .default : .none
         panel.hasShadow = dropSource == nil
         // Only a drop takes the companion out of the island.
         if dropSource == nil { NotchService.shared.setMascotInBar(false) }
@@ -468,6 +488,31 @@ final class CommandBarService: ObservableObject {
             // SwiftUI draws the bar into the island on its next pass, and
             // its field takes the keyboard when it appears.
             focusField(in: host)
+            return
+        }
+        if presentation == .spotlight, let layout = spotlightLayout {
+            spotlightMorph.reset(compact: isCompactHome)
+            panelScreen = layout.visible
+            let view = panel.contentViewController?.view
+            view?.layoutSubtreeIfNeeded()
+            let height = isCompactHome ? layout.compactHeight : view?.fittingSize.height ?? layout.compactHeight
+            panel.setFrame(layout.frame(height: height), display: true)
+            installMonitors(for: panel)
+            panel.alphaValue = 1
+            panel.makeKey()
+            focusField(in: panel)
+            (panel.firstResponder as? NSTextView)?.insertionPointColor = .white
+            if !reopening { spotlightMotion.open(layout, panel: panel) }
+            #if BEACON
+            if CommandLine.arguments.contains("--trace-layout") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak panel] in
+                    guard let panel, panel.isVisible else { return }
+                    let dictation = NSApp.target(forAction: Selector(("startDictation:"))) != nil
+                    print("Beacon dictationTarget=\(dictation) screen=\(String(describing: panel.screen?.frame)) safeTop=\(panel.screen?.safeAreaInsets.top ?? 0) source=\(layout.source) window=\(panel.frame) fieldTop=\(panel.frame.maxY - layout.cameraInset)")
+                    fflush(stdout)
+                }
+            }
+            #endif
             return
         }
         if presentation == .droplet, let island = dropSource {
@@ -586,7 +631,14 @@ final class CommandBarService: ObservableObject {
         }
         restoreSuspendedInputSource()
         removeMonitors()
+        if presented == .spotlight, let layout = spotlightLayout, let panel, panel.isVisible {
+            spotlightMotion.close(layout)
+        }
         panel?.orderOut(nil)
+        spotlightMorph.cancel()
+        #if BEACON
+        if presented == .spotlight { NotchService.shared.yieldToSearch(false) }
+        #endif
         awaitsAnswers = false
         pendingKeys = []
         if let dropped {
@@ -714,6 +766,11 @@ final class CommandBarService: ObservableObject {
             guard let self, let panel = self.panel, panel.isVisible else { return }
             panel.contentViewController?.view.layoutSubtreeIfNeeded()
             let size = panel.contentViewController?.view.fittingSize ?? panel.frame.size
+            if self.presentation == .spotlight, let layout = self.spotlightLayout {
+                self.spotlightMorph.resize(panel, layout: layout, compact: self.isCompactHome,
+                                           height: max(layout.compactHeight, size.height))
+                return
+            }
             let screen = self.panelScreen ?? NSScreen.pointerVisibleFrame
             var frame = panel.frame
             frame.origin.x = frame.midX - size.width / 2
@@ -936,6 +993,9 @@ final class CommandBarService: ObservableObject {
     /// Closing the bar wipes both before the row's own closure gets to work,
     /// so they are handed over here instead of being read back from a panel
     /// that is already gone.
+    #if BEACON
+    private(set) var launchInvocation: BeaconWorkspaceLaunch.Invocation?
+    #endif
     private(set) var queryWhenRun = ""
     private(set) var selectionWhenRun = ""
 
@@ -1574,7 +1634,11 @@ final class CommandBarService: ObservableObject {
     /// Only publishes on a real change: this is asked on every keystroke, and
     /// an unchanged value would re-render the whole panel for nothing.
     private func setCompactHome(_ value: Bool) {
-        if isCompactHome != value { isCompactHome = value }
+        guard isCompactHome != value else { return }
+        if presentation == .spotlight {
+            spotlightMorph.prepare(compact: value, height: panel?.frame.height)
+        }
+        isCompactHome = value
     }
 
     /// The same rows with any repeated id dropped, keeping the first, which is
@@ -2852,6 +2916,10 @@ final class CommandBarService: ObservableObject {
     }
 
     private func finish(_ entry: CommandBarEntry, value: Int?) {
+        #if BEACON
+        if !isVisible { launchInvocation = nil }
+        defer { launchInvocation = nil }
+        #endif
         recordUsage(of: entry)
         // Handed over before hiding, which wipes the field and the selection.
         queryWhenRun = query
@@ -3374,7 +3442,7 @@ final class CommandBarService: ObservableObject {
                                     styleMask: [.borderless, .nonactivatingPanel],
                                     backing: .buffered,
                                     defer: false)
-        panel.title = "Vorssaint"
+        panel.title = AppInfo.name
         panel.isReleasedWhenClosed = false
         panel.isMovableByWindowBackground = false
         panel.hidesOnDeactivate = false
@@ -3472,6 +3540,7 @@ final class CommandBarService: ObservableObject {
             // A key while the drop still falls shows the bar at once, before
             // the field and its search take the key. Escape closes it instead.
             if self.presentation == .droplet, event.keyCode != 53 { CommandBarDroplet.shared.hurry() }
+            if self.presentation == .spotlight, event.keyCode != 53 { self.spotlightMotion.cancel() }
 
             // While a language is composing a character (Japanese, Korean,
             // Chinese, and dead keys for accents) Return confirms the

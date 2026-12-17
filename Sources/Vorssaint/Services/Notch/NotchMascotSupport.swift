@@ -255,6 +255,7 @@ enum NotchCommandBarStyle: String, CaseIterable, Identifiable {
 
 /// Where the Command Bar shows when it opens.
 enum CommandBarPresentation: Equatable {
+    case spotlight
     /// Its own window, as it always has.
     case window
     /// A window below the island, reached by a falling drop.

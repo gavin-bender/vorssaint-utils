@@ -9,6 +9,7 @@ struct CommandBarSettings: View {
     @ObservedObject private var service = CommandBarService.shared
     @ObservedObject private var secureInput = SecureInputMonitor.shared
     @AppStorage(DefaultsKey.commandBarShortcutEnabled) private var shortcutEnabled = false
+    @AppStorage(DefaultsKey.commandBarSpotlight) private var spotlight = false
     @AppStorage(DefaultsKey.commandBarCompactMode) private var compactMode = false
     @AppStorage(DefaultsKey.commandBarEmojiSkinTone) private var emojiSkinTone = ""
     @AppStorage(DefaultsKey.commandBarASCIILayoutEnabled) private var asciiLayoutEnabled = false
@@ -46,6 +47,12 @@ struct CommandBarSettings: View {
                 // One choice, open it or recenter it, so one row. Neither
                 // carries an icon: a ⌘ glyph in front of "Open the bar now"
                 // reads as the shortcut that opens it, which it is not.
+                Toggle("Spotlight appearance and island animation", isOn: $spotlight)
+                if spotlight {
+                    Text("Expands around the camera on the display under the pointer. Other displays use the top center.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 HStack(spacing: 10) {
                     Button(text.openButton) {
                         CommandBarService.shared.show()
@@ -53,13 +60,13 @@ struct CommandBarSettings: View {
                     Button(text.resetPositionButton) {
                         CommandBarService.shared.resetPanelPosition()
                     }
-                    .disabled(!service.hasCustomPosition)
+                    .disabled(spotlight || !service.hasCustomPosition)
                 }
                 // One row for the whole explanation. As separate rows the form
                 // drew a divider between every sentence, cutting one paragraph
                 // about one feature into four cards that looked like settings.
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(text.positionCaption)
+                    if !spotlight { Text(text.positionCaption) }
                     Text(text.settingsCaption)
                     Label(text.privacyNote, systemImage: "lock.laptopcomputer")
                     HStack(spacing: 6) {

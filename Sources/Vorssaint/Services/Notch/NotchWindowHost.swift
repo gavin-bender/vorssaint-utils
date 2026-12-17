@@ -90,7 +90,7 @@ final class NotchWindowHost: NSObject, CAAnimationDelegate {
         canvas.islandMinX = { [weak self] size in self?.islandMinX(size) }
         canvas.stageCentreX = { [weak self] in
             guard let self else { return nil }
-            return self.currentGeometry.screen.midX - self.panel.frame.minX - self.canvas.convert(CGPoint.zero, to: nil).x
+            return self.currentGeometry.cameraCenterX - self.panel.frame.minX - self.canvas.convert(CGPoint.zero, to: nil).x
         }
         canvas.setFloatingGap(geometry.floatingGap)
         canvas.layoutSubtreeIfNeeded()
@@ -988,7 +988,12 @@ final class NotchPanel: NSPanel, NotchWaveHold {
     ]
     // Status items own the screen edge at their level, even when our view's
     // hit test includes it. Keep the island above them, below native menus.
+    #if BEACON
+    // Above OmniWM's two bar panels, one level below its search field.
+    static let normalLevel = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 3)
+    #else
     static let normalLevel = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+    #endif
     static let fullscreenLevel = NSWindow.Level.floating
     var acceptsKeyFocus = false
     var handleScroll: ((NSEvent) -> Bool)?

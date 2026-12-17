@@ -5,7 +5,13 @@ import Foundation
 
 /// Static identity of the app, shared by UI, notifications and tooling.
 enum AppInfo {
+    #if BEACON
+    static let name = "Beacon"
+    static let isHostedByOmniWM = CommandLine.arguments.contains("--omniwm-host")
+    #else
     static let name = "Vorssaint"
+    static let isHostedByOmniWM = false
+    #endif
     static let copyright = "© 2026 Vorssaint"
     static let websiteURL = URL(string: "https://vorssaint.com")!
     static let repositoryURL = URL(string: "https://github.com/vorssaint/vorssaint-utils")!

@@ -125,7 +125,7 @@ final class StatusItemController {
         // and across rebuilds, instead of re-placing it at the crowded default spot.
         statusItem.autosaveName = StatusItemPlacementSupport.mainAutosaveName(in: .standard)
         statusItem.behavior = []
-        statusItem.isVisible = true
+        statusItem.isVisible = !AppInfo.isHostedByOmniWM
         if let button = statusItem.button {
             button.image = BlackHoleGlyph.image(active: false)
             button.font = MenuBarRenderer.statusFont(stacked: false)
@@ -366,7 +366,7 @@ final class StatusItemController {
         let signal = updateAvailable || micBadgeActive
         let islandHides = MenuBarSpacingSupport.islandHidesStatusIcon(
             in: defaults, hiddenInFullscreen: islandHiddenInFullscreen) && !signal
-        let hidden = islandHides || MenuBarSpacingSupport.shouldHideStatusIcon(
+        let hidden = AppInfo.isHostedByOmniWM || islandHides || MenuBarSpacingSupport.shouldHideStatusIcon(
             optionEnabled: optionEnabled,
             separateMetrics: separateMetrics,
             metricsEnabled: MenuBarMetric.anyEnabled(in: defaults),
@@ -376,7 +376,7 @@ final class StatusItemController {
         // items, so hiding means the whole main item steps aside instead of
         // just its image (which is all that item has). With Dynamic Island
         // standing in, the item goes whenever it has no text of its own.
-        let mainItemHidden = (islandHides && button.attributedTitle.length == 0)
+        let mainItemHidden = ((AppInfo.isHostedByOmniWM || islandHides) && button.attributedTitle.length == 0)
             || MenuBarSpacingSupport.shouldHideMainStatusItem(
                 optionEnabled: optionEnabled,
                 separateMetrics: separateMetrics,

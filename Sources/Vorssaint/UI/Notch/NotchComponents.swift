@@ -566,15 +566,37 @@ struct NotchSurfaceBackground: View {
             if #available(macOS 26, *), showsGlass, presentation.restingBlack < 1 {
                 let shape = NotchBackdropShape(contour: presentation.contour)
                 Color.clear
+                    #if BEACON
+                    .glassEffect(.regular, in: shape)
+                    #else
                     .glassEffect(.clear, in: shape)
+                    #endif
                     .environment(\.appearsActive, true)
                     .materialActiveAppearance(.active)
                     .overlay {
+                        #if BEACON
+                        // Black behind the hardware and bar. Only the page below
+                        // it transmits the desktop, matching the Command Bar.
+                        ZStack(alignment: .top) {
+                            Color.black.opacity(contrast == .increased ? 0.78 : 0.48)
+                            shape.stroke(LinearGradient(colors: [.white.opacity(0.18), .clear, .white.opacity(0.21)],
+                                                        startPoint: .topLeading, endPoint: .bottomTrailing),
+                                         lineWidth: 1.5)
+                            VStack(spacing: 0) {
+                                Color.black.frame(height: presentation.stripHeight + 8)
+                                LinearGradient(colors: [.black, .black.opacity(0.88), .black.opacity(0.36), .clear],
+                                               startPoint: .top, endPoint: .bottom)
+                                    .frame(height: 48)
+                            }
+                        }
+                        .mask(shape)
+                        #else
                         LinearGradient(stops: Self.shade(openness: presentation.openness, contrast: contrast),
                                        startPoint: .top, endPoint: .bottom)
                             .frame(height: presentation.contourBottom)
                             .frame(maxHeight: .infinity, alignment: .top)
                             .mask(shape)
+                        #endif
                     }
             }
 #endif

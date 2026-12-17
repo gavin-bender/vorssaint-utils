@@ -157,6 +157,7 @@ enum NotchPresentationRefreshContract {
         }
     }
     class State: ObservableObject {
+        var yieldingToSearch = false
         var noticeFitsInPlace = false
         var activitySelection = NotchActivitySelection()
         var compactActivities: [NotchCompactActivity] = []
@@ -424,6 +425,14 @@ enum NotchPresentationRefreshContract {
             UserDefaults.standard.hides = false
             UserDefaults.standard.outline = false
         }
+        let searching = Service()
+        searching.yieldingToSearch = true
+        searching.refreshPresentation()
+        suite.expect(searching.windowHost?.hideAnimations == [false] && !searching.acceptsUserInteraction,
+                     "search immediately hides even refreshed activity and blocks island input")
+        searching.yieldingToSearch = false
+        searching.refreshPresentation(animated: false)
+        suite.expect(searching.acceptsUserInteraction, "ending search restores the active island")
         let outlined = Service()
         outlined.expanded = false
         UserDefaults.standard.outline = true

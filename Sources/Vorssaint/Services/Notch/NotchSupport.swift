@@ -6,6 +6,39 @@ import Combine
 import Foundation
 import CoreGraphics
 
+/// Features used by the island's own pages, controls, and activity strips.
+/// Keep background access and unrelated system hotkeys separate.
+enum BeaconIslandProfile {
+    static let features: Set<AppFeature> = Set(AppFeature.dynamicIslandExtensions).union([
+        .notch, .mixer, .micMute, .brightness, .keepAwake, .cameraPreview, .quickLauncher,
+        .shelf, .scratchpad, .clipboardHistory, .screenshot, .screenRecorder, .screenOCR, .mediaTools, .commandBar,
+        .colorPicker, .monitorCPU, .monitorGPU, .monitorMemory, .monitorNetwork, .monitorDisk,
+        .monitorPower, .connectedDevices
+    ])
+
+    static let preferences: [String: Any] = [
+        DefaultsKey.notchEnabled: true,
+        DefaultsKey.notchLiquidGlassEnabled: true,
+        DefaultsKey.notchDisplay: NotchDisplay.automatic.rawValue,
+        DefaultsKey.notchOpenOnHover: true,
+        DefaultsKey.notchHiddenControls: NotchControlItem.defaultHidden.split(separator: ",")
+            .filter { $0 != "commandBar" }.joined(separator: ","),
+        DefaultsKey.notchCalendarEnabled: false,
+        DefaultsKey.notchNotificationsEnabled: false,
+        DefaultsKey.notchDownloadsEnabled: false,
+        DefaultsKey.notchAgentsEnabled: false,
+        DefaultsKey.notchAccessoriesEnabled: false,
+        DefaultsKey.notchLiveEqualizer: false,
+        DefaultsKey.hotkeyEnabled: false,
+        DefaultsKey.shelfShortcutEnabled: false,
+        DefaultsKey.shelfDropZoneEnabled: false,
+        DefaultsKey.quickLauncherShortcutEnabled: false,
+        DefaultsKey.screenshotToolShortcutsEnabled: false,
+        DefaultsKey.screenshotSharingEnabled: false,
+        DefaultsKey.recorderSharingEnabled: false
+    ]
+}
+
 enum NotchModule: String, CaseIterable, Identifiable {
     case controls, mixer, music, clipboard, captures, files, system, tools, calendar, notifications, timer, camera, downloads, scratchpad, agents, watch
     var id: String { rawValue }
@@ -2249,6 +2282,8 @@ struct NotchGeometry: Equatable {
     /// manual fit and outline clearance, rather than just the hardware inset.
     let cameraHeight: CGFloat
     let isNotched: Bool
+    let cameraIsland: Bool
+    let cameraCenterX: CGFloat
     let layout: NotchSize
     let customWidth: CGFloat
     let customHeight: CGFloat
@@ -2287,23 +2322,29 @@ struct NotchGeometry: Equatable {
          menuBarHeight: CGFloat = 24, compactSideRoom: CGFloat? = nil,
          customWidth: Double = NotchSize.defaultWidth, customHeight: Double = NotchSize.defaultHeight,
          cameraFit: NotchCameraFit = .zero, silhouette: NotchSilhouette = .notch, capsuleFit: NotchCapsuleFit = .zero,
-         hideMenuBarGap: Bool = false, outline: Bool = false, barEdge: CGFloat = 0) {
+         hideMenuBarGap: Bool = false, outline: Bool = false, barEdge: CGFloat = 0,
+         islandCenter: CGFloat? = nil) {
         self.screen = screen
         self.layout = layout
         self.customWidth = NotchSize.clamped(customWidth, to: NotchSize.widthRange, fallback: NotchSize.defaultWidth)
         self.customHeight = NotchSize.clamped(customHeight, to: NotchSize.heightRange, fallback: NotchSize.defaultHeight)
         let barHeight = menuBarHeight.isFinite ? min(64, max(16, menuBarHeight)) : 24
         isNotched = safeAreaTop.isFinite && safeAreaTop > 0 && cameraWidth.isFinite && cameraWidth > 0
+        // Unlike a wide edge notch, the PROLED camera is a narrow, detached
+        // pill. Keep the physical gap in every header and activity, even
+        // though the outer contour is a capsule.
+        cameraIsland = isNotched && islandCenter != nil && cameraWidth <= 2.5 * safeAreaTop
+        cameraCenterX = cameraIsland ? (islandCenter ?? screen.midX) : screen.midX
         // Only a physical camera has an outline to match; a simulated one follows the bar.
         let fit = isNotched ? cameraFit : .zero
         // A capsule replaces only a simulated cutout. It is as wide as the
         // cutout of the bar it sits in with its usual margins, so a bar hidden
         // on one display and shown on another draws the same capsule on both.
         let gap: CGFloat? = !isNotched && silhouette == .capsule ? NotchLayout.capsuleGap(barHeight: barHeight) : nil
-        floatingGap = gap
+        floatingGap = cameraIsland ? 0 : gap
         // A fitted capsule grows from its top edge, keeping its margins.
         let capsuleFit = gap == nil ? NotchCapsuleFit.zero : capsuleFit
-        floatingDrop = capsuleFit.drop
+        floatingDrop = cameraIsland ? min(5, safeAreaTop / 4) : capsuleFit.drop
         capsuleWidthFit = capsuleFit.width
         // The bar ends in a hairline, `barEdge` thick, that reads as its edge:
         // the capsule's margin below is measured from it, as the one above is
@@ -2319,14 +2360,18 @@ struct NotchGeometry: Equatable {
         // A simulated cutout sits on the menu bar, where its outline already shows.
         let room = isNotched && outline ? NotchLayout.outlineWidth : 0
         outlineRoom = room
-        self.cameraWidth = min(isNotched ? max(0, cameraWidth + fit.width + room * 2)
+        // The capsule path consumes the two shoulders. Leave clearance on
+        // both sides so the camera never pokes through a rounded corner.
+        let minimum = cameraIsland ? cameraWidth + 2 * (NotchLayout.shoulder(height: safeAreaTop) + 10) : 0
+        self.cameraWidth = min(isNotched ? max(minimum, cameraWidth + fit.width + room * 2)
                                : gap == nil ? simulated : (simulated + capsuleFit.width).rounded(),
                                screen.width * 0.7)
         if isNotched {
             // The menu bar can extend slightly below the camera's safe area.
             // Optionally cover its full height before applying a manual fit.
             let baseHeight = hideMenuBarGap ? max(safeAreaTop, barHeight) : safeAreaTop
-            cameraHeight = min(max(0, baseHeight + fit.height + room), 64)
+            let cameraBottom = cameraIsland ? safeAreaTop + 2 : 0
+            cameraHeight = min(max(cameraBottom, baseHeight + fit.height + room) - floatingDrop, 64)
         } else {
             cameraHeight = stripHeight
         }
@@ -2335,10 +2380,10 @@ struct NotchGeometry: Equatable {
     }
 
     /// The island floats in the menu bar instead of hanging from the top edge.
-    var floats: Bool { floatingGap != nil }
+    var floats: Bool { !isNotched && floatingGap != nil }
 
     func hasSameMenuBar(as other: NotchGeometry) -> Bool {
-        screen == other.screen && cameraWidth == other.cameraWidth
+        screen == other.screen && cameraCenterX == other.cameraCenterX && cameraWidth == other.cameraWidth
             && menuBarHeight == other.menuBarHeight && isNotched == other.isNotched
     }
 
@@ -2829,7 +2874,7 @@ struct NotchGeometry: Equatable {
     }
     var appPanelSize: CGSize { contentSize(for: expandedSize(module: .tools, panel: true)) }
     func frame(for size: CGSize) -> CGRect {
-        CGRect(x: screen.midX + surfaceShift - size.width / 2,
+        CGRect(x: cameraCenterX + surfaceShift - size.width / 2,
                y: screen.maxY - floatingDrop - size.height,
                width: size.width, height: size.height)
     }

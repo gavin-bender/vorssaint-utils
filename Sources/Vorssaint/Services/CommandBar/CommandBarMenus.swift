@@ -95,6 +95,32 @@ enum CommandBarMenus {
         AXUIElementPerformAction(item.element, kAXPressAction as CFString) == .success
     }
 
+    #if BEACON
+    /// Target a real command in the running app, without activating its old
+    /// workspace or guessing what Command-N does in the frontmost app.
+    static func pressNewWindow(for pid: pid_t) -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.35)
+        guard let bar = copyElement(app, kAXMenuBarAttribute) else { return false }
+        for menu in children(of: bar) {
+            guard let title = copyString(menu, kAXTitleAttribute),
+                  ["File", "Window", "Shell"].contains(title) else { continue }
+            for submenu in children(of: menu) {
+                for item in children(of: submenu) {
+                    guard let name = copyString(item, kAXTitleAttribute),
+                          ["New Window", "New Finder Window"].contains(name),
+                          isEnabled(item), children(of: item).isEmpty else { continue }
+                    let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
+                    // An app can time out after accepting the action. Avoid a second request.
+                    return result == .success || result == .cannotComplete
+                }
+            }
+        }
+        return false
+    }
+    #endif
+
     // MARK: - Accessibility reading
 
     private static func children(of element: AXUIElement) -> [AXUIElement] {
