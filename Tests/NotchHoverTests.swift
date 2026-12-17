@@ -88,6 +88,7 @@ enum NotchHoverTests {
         }
     }
     class State {
+        var hidesEmptyIsland = false
         var yieldingToSearch = false
         var noticeFitsInPlace = false
         func schedulePointerFollow() {}

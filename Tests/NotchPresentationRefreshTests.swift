@@ -158,6 +158,8 @@ enum NotchPresentationRefreshContract {
     }
     class State: ObservableObject {
         var yieldingToSearch = false
+        var hidesEmptyIsland = false
+        var hostedByOmniWM = false
         var noticeFitsInPlace = false
         var activitySelection = NotchActivitySelection()
         var compactActivities: [NotchCompactActivity] = []
@@ -744,6 +746,19 @@ enum NotchPresentationRefreshContract {
                "closing an expanded island without safe menu space animates its withdrawal")
         suite.expect(simulated.panel?.isVisible == false,
                "closing tools withdraws their simulated cutout if the center is still unverified")
+
+        let empty = Service()
+        empty.expanded = false
+        empty.hostedByOmniWM = true
+        empty.hidesEmptyIsland = true
+        empty.refreshPresentation()
+        suite.expect(empty.panel?.isVisible == false && empty.windowHost?.hideAnimations.last == true,
+                     "the empty hosted island withdraws its window with an animation")
+        empty.hidesEmptyIsland = false
+        empty.compactActivityIsVisible = true
+        empty.refreshPresentation(revealFromSearch: true)
+        suite.expect(empty.panel?.isVisible == true && empty.windowHost?.revealFromHidden == true,
+                     "returning activities animate in after Spotlight closes")
 
         UserDefaults.standard.hides = true
         for isPhysical in [false, true] {

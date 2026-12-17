@@ -207,13 +207,10 @@ final class NotchService: ObservableObject {
     private var captureClosesOnCollapse = false
     private var inside = false
     private var yieldingToSearch = false
-    private var searchRestore: DispatchWorkItem?
 
     /// Temporarily withdraw the presentation, not its services. Timers,
     /// downloads, music and other activity keep their own lifetimes.
     func yieldToSearch(_ active: Bool) {
-        searchRestore?.cancel()
-        searchRestore = nil
         if active {
             guard !yieldingToSearch else { return }
             yieldingToSearch = true
@@ -228,18 +225,13 @@ final class NotchService: ObservableObject {
             windowHost?.hide(animated: false)
             closeMirrors()
         } else if yieldingToSearch {
-            let restore = DispatchWorkItem { [weak self] in
-                guard let self else { return }
-                self.yieldingToSearch = false
-                self.searchRestore = nil
-                guard self.running, !self.suspended else { return }
-                self.refreshPresentation(animated: false)
-            }
-            searchRestore = restore
-            let delay = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.0 : 0.2
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: restore)
+            yieldingToSearch = false
+            guard running, !suspended else { return }
+            // Search's closing capsule is still retracting above this window.
+            refreshPresentation(revealFromSearch: true)
         }
     }
+
     private var hoverEmphasized = false
     private var activitySelection = NotchActivitySelection()
     private var activityPickerMenuOpen = false
@@ -474,6 +466,12 @@ final class NotchService: ObservableObject {
                 || compactActivity != nil && (geometry.isNotched || geometry.compactSideRoom != nil)))
     }
 
+    private var hidesEmptyIsland: Bool {
+        AppInfo.isHostedByOmniWM && !expanded && !peeking && notice == nil
+            && !dragPlaceholder && captureControls == nil
+            && (fullscreenCompact || (compactActivity == nil && idleContent == .none && !mascotShows(on: geometry)))
+    }
+
     /// Full screen keeps a clickable black cutout until the user opens it.
     var fullscreenCompact: Bool {
         hiddenInFullscreen && !expanded && !peeking
@@ -495,7 +493,7 @@ final class NotchService: ObservableObject {
     /// Out of sight at rest, the island has no window for the pointer to
     /// enter, so hover follows the pointer over its place instead.
     private var watchesHiddenHover: Bool {
-        hiddenUntilHover || (hiddenAtRestInFullscreen && !dragPlaceholder && captureControls == nil
+        hiddenUntilHover || ((hiddenAtRestInFullscreen || hidesEmptyIsland) && !dragPlaceholder && captureControls == nil
             && hoverOpeningEnabled)
     }
 
@@ -2667,7 +2665,8 @@ final class NotchService: ObservableObject {
         presentedMusic = shown
     }
 
-    func refreshPresentation(animated: Bool = true, transitionContent: NotchContentTransition = .none) {
+    func refreshPresentation(animated: Bool = true, transitionContent: NotchContentTransition = .none,
+                             revealFromSearch: Bool = false) {
         guard !yieldingToSearch else {
             windowHost?.hide(animated: false)
             return
@@ -2724,7 +2723,8 @@ final class NotchService: ObservableObject {
             return
         }
         let open = expanded || peeking || notice != nil || dragPlaceholder || captureControls != nil
-        guard open || (!hiddenAtRestInFullscreen && (geometry.isNotched || geometry.compactSideRoom != nil)) else {
+        guard open || (!hidesEmptyIsland && !hiddenAtRestInFullscreen
+            && (geometry.isNotched || geometry.compactSideRoom != nil)) else {
             finishMusicDeparture()
             presentedMusic = nil
             if heldMusic != nil { heldMusic = nil }
@@ -2761,9 +2761,10 @@ final class NotchService: ObservableObject {
                             transitionContent: contentTransition,
                             quickAccess: expanded && captureControls == nil && !showingCommandBar && !access.buttons.isEmpty
                                 ? access : nil,
-                            revealFromHidden: !hiddenInFullscreen && captureControls == nil
-                                && UserDefaults.standard.bool(forKey: DefaultsKey.notchHideUntilHover)
-                                && UserDefaults.standard.bool(forKey: DefaultsKey.notchOpenOnHover),
+                            revealFromHidden: revealFromSearch || (!hiddenInFullscreen && captureControls == nil
+                                && (AppInfo.isHostedByOmniWM
+                                    || (UserDefaults.standard.bool(forKey: DefaultsKey.notchHideUntilHover)
+                                        && UserDefaults.standard.bool(forKey: DefaultsKey.notchOpenOnHover)))),
                             usesGlass: !fullscreenCompact && usesGlassSurface,
                             steady: fitsInPlace)
         // The selector lives in a separate full-screen panel. A floating
@@ -3249,7 +3250,9 @@ final class NotchService: ObservableObject {
                 var geometry = baseGeometry(for: screen)
                 geometry.compactSideRoom = mirrorSideRoom(on: screen, geometry: geometry)
                 // A simulated island needs the menus' room at rest, as the island does.
-                if geometry.isNotched || geometry.compactSideRoom != nil {
+                let empty = AppInfo.isHostedByOmniWM && activity == nil
+                    && idleContent == .none && !mascotShows(on: geometry)
+                if !empty && (geometry.isNotched || geometry.compactSideRoom != nil) {
                     // Keep the arriving copy only while it may still show.
                     // Fullscreen and hide-until-hover must also hide a held copy.
                     if id == mirrorHeldForArrival { continue }

@@ -276,6 +276,8 @@ final class NotchWindowHost: NSObject, CAAnimationDelegate {
         }
         if concealedForMissionControl { panel.ignoresMouseEvents = true }
         canvas.updateContrast()
+        let previousOpacity = canvas.layer?.presentation()?.opacity ?? 1
+        if !hideWhenSettled { canvas.layer?.removeAnimation(forKey: "hostedIslandFade") }
         let revealing = revealFromHidden && !isPresented
         if isPresented || revealing {
             // Settle the probe on screen ahead of its first reading: a window
@@ -431,6 +433,16 @@ final class NotchWindowHost: NSObject, CAAnimationDelegate {
         }
         animation.delegate = self
         animation.setValue(generation, forKey: "notchGeneration")
+        if AppInfo.isHostedByOmniWM && (hideWhenSettled || revealing || previousOpacity < 1) {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = revealing ? 0 : previousOpacity
+            fade.toValue = hideWhenSettled ? 0 : 1
+            fade.duration = min(0.22, animation.duration)
+            fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            fade.fillMode = .forwards
+            fade.isRemovedOnCompletion = false
+            canvas.layer?.add(fade, forKey: "hostedIslandFade")
+        }
         isAnimating = true
         canvas.animate(animation, from: paths.first, motion: carried ?? NotchMotionTimeline(
             from: start, to: size, begin: animation.beginTime > 0 ? animation.beginTime : CACurrentMediaTime(),
@@ -489,6 +501,7 @@ final class NotchWindowHost: NSObject, CAAnimationDelegate {
             concealedForFrameChange = false
             restoresKeyAfterFrameChange = false
         }
+        canvas.layer?.removeAnimation(forKey: "hostedIslandFade")
         runSettledActions()
     }
 
