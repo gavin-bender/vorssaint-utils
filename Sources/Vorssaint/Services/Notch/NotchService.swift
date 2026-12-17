@@ -3590,16 +3590,6 @@ final class NotchService: ObservableObject {
         fallback?()
     }
 
-    private static func islandCenter(on screen: NSScreen) -> CGFloat? {
-        #if BEACON
-        guard let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea,
-              right.minX > left.maxX, CGDisplayIsBuiltin(screen.notchDisplayID) != 0 else { return nil }
-        return (left.maxX + right.minX) / 2
-        #else
-        return nil
-        #endif
-    }
-
     private func updateScreen() {
         let screens = NSScreen.screens
         menuBarMeasurements.retainDisplays(screens.map(\.notchDisplayID))
@@ -3665,7 +3655,7 @@ final class NotchService: ObservableObject {
                              hideMenuBarGap: UserDefaults.standard.bool(forKey: DefaultsKey.notchHideMenuBarGap),
                              outline: UserDefaults.standard.bool(forKey: DefaultsKey.notchOutlineEnabled),
                              barEdge: 1 / max(1, screen.backingScaleFactor),
-                             islandCenter: Self.islandCenter(on: screen))
+                             cameraPill: screen.beaconCameraPill)
     }
 
     private func updateFullscreenVisibility(displayID: CGDirectDisplayID) {
@@ -5277,6 +5267,22 @@ extension NotchService {
 }
 
 extension NSScreen {
+    var beaconCameraPill: CGRect? {
+        #if BEACON
+        guard let left = auxiliaryTopLeftArea, let right = auxiliaryTopRightArea,
+              CGDisplayIsBuiltin(notchDisplayID) != 0 else { return nil }
+        // AppKit's optional HUD geometry excludes the transparent area above
+        // the camera. Use only its height so screen origins stay display-local.
+        let key = "_centerHUDMinimalObstructionFrame"
+        let obstruction = responds(to: NSSelectorFromString(key)) ? value(forKey: key) as? NSValue : nil
+        return NotchGeometry.cameraPill(screen: frame, safeTop: safeAreaInsets.top,
+                                        left: left.maxX, right: right.minX,
+                                        obstructionHeight: obstruction?.rectValue.height)
+        #else
+        return nil
+        #endif
+    }
+
     var notchDisplayID: CGDirectDisplayID {
         (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
     }

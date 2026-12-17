@@ -1738,16 +1738,31 @@ enum NotchTests {
 
     private static func cameraIsland(_ suite: TestSuite) {
         let screen = CGRect(x: -1800, y: 40, width: 1800, height: 1182)
+        let pill = NotchGeometry.cameraPill(screen: screen, safeTop: 47.5, left: -934, right: -864,
+                                             obstructionHeight: 38)
         let island = NotchGeometry(screen: screen, safeAreaTop: 47.5, cameraWidth: 70, menuBarHeight: 54,
-                                   silhouette: .capsule, islandCenter: -899)
+                                   silhouette: .capsule, cameraPill: pill)
         let idle = island.frame(for: island.bareCutout)
         suite.expect(island.cameraIsland && island.isNotched && !island.floats && island.floatingGap == 0,
                      "a detached camera gets a capsule without losing its real camera exclusion")
-        suite.expect(idle.midX == -899 && idle.maxY == screen.maxY - 5 && idle.minY <= screen.maxY - 47.5,
-                     "floating camera aligns with the physical gap and covers its bottom")
+        suite.expect(idle.midX == -899 && idle.maxY == screen.maxY - 9.5 && idle.minY == screen.maxY - 47.5,
+                     "floating camera matches the top and bottom of the physical pill")
         suite.expect(island.safeContentTop > 47.5 && island.headerCameraGap >= 70,
                      "open content and wing controls clear the physical island")
-        let notch = NotchGeometry(screen: screen, safeAreaTop: 38, cameraWidth: 174, islandCenter: -900)
+        suite.expect(island.collapsed.height == 38 && island.compactMusicGeometry.collapsed.height == 38,
+                     "resting and music activities stay within the physical camera height")
+        let scaled = NotchGeometry.cameraPill(screen: screen, safeTop: 40, left: -930, right: -870,
+                                               obstructionHeight: 31)
+        suite.expect(scaled?.height == 31 && scaled?.maxY == screen.maxY - 9,
+                     "reported obstruction height takes precedence at other display scales")
+        for unavailable: CGFloat? in [nil, 0, 47.5, .nan] {
+            suite.expect(NotchGeometry.cameraPill(screen: screen, safeTop: 47.5, left: -934, right: -864,
+                                                  obstructionHeight: unavailable) == pill,
+                         "missing or invalid HUD geometry uses the scaled PROLED fit")
+        }
+        let wide = NotchGeometry.cameraPill(screen: screen, safeTop: 38, left: -987, right: -813,
+                                            obstructionHeight: 38)
+        let notch = NotchGeometry(screen: screen, safeAreaTop: 38, cameraWidth: 174, cameraPill: wide)
         suite.expect(!notch.cameraIsland && notch.floatingGap == nil && notch.floatingDrop == 0,
                      "a traditional notch still meets the display edge")
         let domain = "test.beacon.island.\(UUID().uuidString)"

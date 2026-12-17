@@ -2273,6 +2273,16 @@ struct NotchNoticeWings: Equatable {
 }
 
 struct NotchGeometry: Equatable {
+    /// The safe area includes the clear strip above a detached camera. The
+    /// PROLED pill occupies the lower four fifths at the default display scale.
+    static func cameraPill(screen: CGRect, safeTop: CGFloat, left: CGFloat, right: CGFloat,
+                           obstructionHeight: CGFloat?) -> CGRect? {
+        guard safeTop.isFinite, safeTop > 0, left >= screen.minX, right <= screen.maxX,
+              right > left, right - left <= 2.5 * safeTop else { return nil }
+        let height = obstructionHeight.flatMap { $0 > 0 && $0 < safeTop ? $0 : nil } ?? safeTop * 0.8
+        return CGRect(x: left, y: screen.maxY - safeTop, width: right - left, height: height)
+    }
+
     let screen: CGRect
     /// How far the island's centre sits right of the camera's: a closed
     /// notice reaches further toward its wider side. Zero everywhere else.
@@ -2323,7 +2333,7 @@ struct NotchGeometry: Equatable {
          customWidth: Double = NotchSize.defaultWidth, customHeight: Double = NotchSize.defaultHeight,
          cameraFit: NotchCameraFit = .zero, silhouette: NotchSilhouette = .notch, capsuleFit: NotchCapsuleFit = .zero,
          hideMenuBarGap: Bool = false, outline: Bool = false, barEdge: CGFloat = 0,
-         islandCenter: CGFloat? = nil) {
+         cameraPill: CGRect? = nil) {
         self.screen = screen
         self.layout = layout
         self.customWidth = NotchSize.clamped(customWidth, to: NotchSize.widthRange, fallback: NotchSize.defaultWidth)
@@ -2333,8 +2343,8 @@ struct NotchGeometry: Equatable {
         // Unlike a wide edge notch, the PROLED camera is a narrow, detached
         // pill. Keep the physical gap in every header and activity, even
         // though the outer contour is a capsule.
-        cameraIsland = isNotched && islandCenter != nil && cameraWidth <= 2.5 * safeAreaTop
-        cameraCenterX = cameraIsland ? (islandCenter ?? screen.midX) : screen.midX
+        cameraIsland = isNotched && cameraPill != nil
+        cameraCenterX = cameraPill?.midX ?? screen.midX
         // Only a physical camera has an outline to match; a simulated one follows the bar.
         let fit = isNotched ? cameraFit : .zero
         // A capsule replaces only a simulated cutout. It is as wide as the
@@ -2344,7 +2354,7 @@ struct NotchGeometry: Equatable {
         floatingGap = cameraIsland ? 0 : gap
         // A fitted capsule grows from its top edge, keeping its margins.
         let capsuleFit = gap == nil ? NotchCapsuleFit.zero : capsuleFit
-        floatingDrop = cameraIsland ? min(5, safeAreaTop / 4) : capsuleFit.drop
+        floatingDrop = cameraPill.map { screen.maxY - $0.maxY } ?? capsuleFit.drop
         capsuleWidthFit = capsuleFit.width
         // The bar ends in a hairline, `barEdge` thick, that reads as its edge:
         // the capsule's margin below is measured from it, as the one above is
@@ -2370,7 +2380,7 @@ struct NotchGeometry: Equatable {
             // The menu bar can extend slightly below the camera's safe area.
             // Optionally cover its full height before applying a manual fit.
             let baseHeight = hideMenuBarGap ? max(safeAreaTop, barHeight) : safeAreaTop
-            let cameraBottom = cameraIsland ? safeAreaTop + 2 : 0
+            let cameraBottom = cameraIsland ? safeAreaTop : 0
             cameraHeight = min(max(cameraBottom, baseHeight + fit.height + room) - floatingDrop, 64)
         } else {
             cameraHeight = stripHeight

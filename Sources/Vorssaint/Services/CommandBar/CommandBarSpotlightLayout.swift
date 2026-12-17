@@ -32,7 +32,8 @@ struct CommandBarSpotlightLayout {
         cornerRadius + (30 - cornerRadius) * min(max(expansion, 0), 1)
     }
 
-    init(screen: CGRect, visible: CGRect, safeTop: CGFloat, leftEdge: CGFloat?, rightEdge: CGFloat?) {
+    init(screen: CGRect, visible: CGRect, safeTop: CGFloat, leftEdge: CGFloat?, rightEdge: CGFloat?,
+         cameraPill: CGRect? = nil) {
         self.visible = visible
         let center: CGFloat
         let sourceWidth: CGFloat
@@ -48,7 +49,7 @@ struct CommandBarSpotlightLayout {
         if safeTop > 0 {
             // The island and the search field share a single black surface.
             // Only the text moves below the camera, never the window itself.
-            let margin = min(5, safeTop / 4)
+            let margin = cameraPill.map { screen.maxY - $0.maxY } ?? min(5, safeTop / 4)
             top = screen.maxY - margin
             cameraInset = safeTop - margin
             source = CGRect(x: center - sourceWidth / 2, y: screen.maxY - safeTop,

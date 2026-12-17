@@ -449,7 +449,8 @@ final class CommandBarService: ObservableObject {
            let screen = NSScreen.withMouse ?? NSScreen.screens.first {
             spotlightLayout = CommandBarSpotlightLayout(
                 screen: screen.frame, visible: screen.visibleFrame, safeTop: screen.safeAreaInsets.top,
-                leftEdge: screen.auxiliaryTopLeftArea?.maxX, rightEdge: screen.auxiliaryTopRightArea?.minX)
+                leftEdge: screen.auxiliaryTopLeftArea?.maxX, rightEdge: screen.auxiliaryTopRightArea?.minX,
+                cameraPill: screen.beaconCameraPill)
         }
         #if BEACON
         if spotlightLayout != nil { NotchService.shared.yieldToSearch(true) }
