@@ -521,11 +521,60 @@ enum NotchPresentationProbe {
         exit(failures.isEmpty ? 0 : 1)
     }
 
+    private static func runNativeSatelliteAndExit() -> Never {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        guard let screen = NSScreen.main else { print("NATIVE SATELLITE FAILED: no display"); exit(1) }
+        let geometry = NotchGeometry(screen: screen.frame, safeAreaTop: 40, cameraWidth: 70)
+        let size = CGSize(width: 40, height: 40)
+        let host = NotchWindowHost(content: AnyView(Color.clear), geometry: geometry, size: geometry.notice)
+        host.panel.alphaValue = 0
+        host.panel.ignoresMouseEvents = true
+        host.panel.orderFrontRegardless()
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        var failures: [String] = []
+        func advance(_ seconds: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+        for dx: CGFloat in [-94, 94] {
+            let satellite = geometry.nativeIslandSatellite.avoidingNativeIsland(
+                centerX: screen.frame.midX + dx, top: screen.frame.maxY - 8)
+            host.present(size: size, geometry: satellite, animated: true)
+            let target = satellite.frame(for: size)
+            var startedSmall = false
+            for _ in 0..<6 {
+                advance(0.025)
+                guard let path = host.silhouetteProbePath else { failures.append("missing circle outline"); break }
+                let bounds = path.boundingBoxOfPath
+                if abs(bounds.width - bounds.height) > 0.5 || abs(bounds.midX - size.width / 2) > 0.5
+                    || abs(bounds.midY - size.height / 2) > 0.5 || abs(host.panel.frame.midX - target.midX) > 0.5 {
+                    failures.append("the arriving badge stretched or moved away from its destination")
+                    break
+                }
+                startedSmall = startedSmall || bounds.width < size.width - 0.5
+            }
+            if !reduceMotion && !startedSmall { failures.append("the badge did not grow in place on arrival") }
+            advance(0.25)
+            let center = CGPoint(x: target.midX, y: target.midY)
+            let corner = CGPoint(x: target.minX + 1, y: target.minY + 1)
+            if !host.panel.isVisible || host.silhouetteProbePath?.boundingBoxOfPath.size != size
+                || !host.contains(center) || host.contains(corner) || host.containsHover(corner) {
+                failures.append("the settled circle or its hit target did not match the badge")
+            }
+        }
+        host.present(size: geometry.notice, geometry: geometry, animated: true)
+        advance(0.25)
+        if host.panel.frame.size != geometry.notice || abs(host.panel.frame.midX - geometry.cameraCenterX) > 0.5 {
+            failures.append("the activity strip did not restore at the camera")
+        }
+        host.close()
+        print(failures.isEmpty ? "NATIVE SATELLITE OK" : "NATIVE SATELLITE FAILED\n" + failures.joined(separator: "\n"))
+        exit(failures.isEmpty ? 0 : 1)
+    }
+
     /// Every flag `runAndExit` dispatches on, in the order it checks them.
     enum Mode: String, CaseIterable {
         case standard = "--notch-presentation-test"
         case mediaLayout = "--media-layout"
         case missionControl = "--mission-control"
+        case nativeSatellite = "--native-satellite"
         case previewNotice = "--preview-notice"
         case profileOnly = "--profile-only"
         case quickAccessClicks = "--quick-access-clicks"
@@ -545,6 +594,7 @@ enum NotchPresentationProbe {
             case .standard: continue
             case .mediaLayout: NotchMediaPresentationProbe.runAndExit()
             case .missionControl: runMissionControlAndExit()
+            case .nativeSatellite: runNativeSatelliteAndExit()
             case .previewNotice:
                 guard arguments.indices.contains(index + 1) else {
                     print("NOTCH PREVIEW FAILED: --preview-notice needs a title"); exit(1)

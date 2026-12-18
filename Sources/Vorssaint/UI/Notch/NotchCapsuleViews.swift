@@ -11,6 +11,118 @@ import SwiftUI
 
 private typealias CapsuleLayout = NotchCapsuleLayout
 
+/// Alongside the system island there is room for one mark, not a second strip.
+struct NotchNativeSatelliteView: View {
+    @ObservedObject var service: NotchService
+    @ObservedObject private var music = NotchMusicService.shared
+    @ObservedObject private var timer = NotchTimerService.shared
+    @ObservedObject private var l10n = L10n.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let activity: NotchCompactActivity?
+    let diameter: CGFloat
+    var notice: NotchNotice? = nil
+    var interactive = false
+
+    var body: some View {
+        Group {
+            if let notice {
+                mark(notice.symbol, progress: notice.level)
+                    .accessibilityLabel(notice.accessibilityText)
+                    .help(notice.accessibilityText)
+            } else if activity == .music || (activity == nil && service.idleContent == .music) {
+                musicBadge
+            } else if activity == .timer {
+                if timer.session.isRunning {
+                    TimelineView(.periodic(from: Date(timeIntervalSinceNow: NotchTimerSupport.tickScheduleOffset(
+                        for: timer.session, at: timer.now)), by: 1)) { _ in timerBadge }
+                } else { timerBadge }
+            } else if let activity {
+                mark(activity.symbol)
+                    .accessibilityLabel(activity.title(l10n.language))
+                    .help(activity.title(l10n.language))
+            } else if service.idleContent == .battery {
+                mark(NotchRestingBattery.symbol(for: service.power), progress: service.power.chargePercent.map { Double($0) / 100 })
+            } else if service.idleContent == .agents {
+                mark(NotchCompactActivity.agents.symbol)
+            } else if service.mascotAtRest {
+                NotchMascotView(look: NotchMascotSupport.look(), size: diameter * 0.6)
+                    .frame(width: diameter * 0.6, height: diameter * 0.6)
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(width: diameter, height: diameter)
+        .contentShape(Circle())
+    }
+
+    private var musicBadge: some View {
+        let live = interactive && activity == .music
+        let snapshot = live ? service.heldMusic ?? service.musicStripStandIn(for: music.playback) : nil
+        let track = (snapshot?.playback ?? music.playback)?.track
+        let side = diameter * 0.8
+        let showsControl = live && service.musicStripShowsControl
+        let playing = service.musicStripRequest ?? (snapshot?.playback ?? music.playback)?.isPlaying ?? false
+        let label = [track?.title, track?.artist].compactMap { $0 }.joined(separator: ", ")
+        return NotchMusicCover(artwork: snapshot == nil ? music.artwork : snapshot?.artwork,
+                               side: side, radius: side / 2, source: track)
+            .overlay {
+                if showsControl {
+                    Circle().fill(.black.opacity(0.5)).overlay {
+                        Image(systemName: playing ? "pause.fill" : "play.fill")
+                            .font(.system(size: diameter * 0.32, weight: .semibold))
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .frame(width: diameter, height: diameter)
+            .contentShape(Circle())
+            .onHover { if live { service.hoverMusicStrip(.bars, entered: $0) } }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: showsControl)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label.isEmpty ? NotchCompactActivity.music.title(l10n.language) : label)
+            .accessibilityAction(named: Text(FeatureStrings.radialMenu(l10n.language).mediaPlayPause)) {
+                if live, !service.toggleMusicStripSong() { service.openActivity(.music) }
+            }
+            .help(label)
+    }
+
+    private var timerBadge: some View {
+        let session = timer.session
+        let now = timer.now
+        let progress = session.countsUp || session.duration <= 0 ? nil : session.reading(at: now) / session.duration
+        let reading = NotchTimerSupport.compactText(for: session, at: now, locale: Locale(identifier: l10n.language.rawValue))
+        return Text(reading)
+            .font(.system(size: diameter * 0.29, weight: .semibold).monospacedDigit())
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .frame(width: diameter * 0.74, height: diameter)
+            .background(ring(progress, tint: .orange))
+            .accessibilityLabel(NotchCompactActivity.timer.title(l10n.language))
+            .accessibilityValue(reading)
+            .help(reading)
+    }
+
+    private func mark(_ symbol: String, progress: Double? = nil) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: diameter * 0.4, weight: .medium))
+            .frame(width: diameter, height: diameter)
+            .background(ring(progress, tint: .white))
+    }
+
+    @ViewBuilder private func ring(_ progress: Double?, tint: Color) -> some View {
+        if let progress, progress.isFinite {
+            ZStack {
+                Circle().strokeBorder(tint.opacity(0.22), lineWidth: 1.5)
+                Circle().trim(from: 0, to: min(1, max(0, progress)))
+                    .stroke(tint, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .padding(0.75)
+            }
+            .frame(width: diameter - 5, height: diameter - 5)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
 /// One row between the capsule's round ends, centred in the menu bar.
 private struct NotchCapsuleRow<Content: View>: View {
     let size: CGSize

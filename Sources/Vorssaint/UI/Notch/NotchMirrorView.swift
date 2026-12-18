@@ -24,7 +24,9 @@ struct NotchMirrorView: View {
     @ViewBuilder private var content: some View {
         let geometry = mirror.geometry
         let size = mirror.size
-        if let activity = mirror.activity {
+        if geometry.isNativeSatellite {
+            NotchNativeSatelliteView(service: service, activity: mirror.activity, diameter: size.width)
+        } else if let activity = mirror.activity {
             activityStrip(activity, geometry: geometry, size: size)
                 .modifier(NotchMascotActivityVisit(
                     service: service,

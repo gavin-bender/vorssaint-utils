@@ -42,8 +42,8 @@ struct NotchView: View {
             // stops scrolling between cards and the island loses focus. A fill
             // too faint to see takes hit tests and keeps the surface in this
             // window, as the opaque black of a black island does.
-            .background(shape.offset(x: service.surfaceShift).fill(Color.black.opacity(0.01)))
-            .contentShape(shape.offset(x: service.surfaceShift))
+            .background(shape.offset(x: service.presentationShift).fill(Color.black.opacity(0.01)))
+            .contentShape(shape.offset(x: service.presentationShift))
             // The backdrop is a separate, non-interactive hosting view. Claim
             // empty space here so SwiftUI keeps the taps that land on it. This
             // draws nothing, so it does not hold a click in this window at the
@@ -75,12 +75,22 @@ struct NotchView: View {
     }
 
     private var shape: NotchShape {
-        NotchShape.island(height: service.surfaceSize.height, geometry: service.geometry)
+        NotchShape.island(height: service.surfaceSize.height, geometry: service.presentationGeometry)
     }
 
     @ViewBuilder private var surface: some View {
         if service.fullscreenCompact {
             Color.clear.accessibilityHidden(true)
+        } else if service.presentationGeometry.isNativeSatellite {
+            if let notice = service.notice {
+                Button { service.activateNotice(notice) } label: {
+                    NotchNativeSatelliteView(service: service, activity: nil, diameter: service.surfaceSize.width, notice: notice)
+                }
+                .buttonStyle(.plain)
+            } else {
+                NotchNativeSatelliteView(service: service, activity: service.compactActivity,
+                                         diameter: service.surfaceSize.width, interactive: true)
+            }
         } else if let options = service.captureControls {
             if service.captureControlsCollapsed, floats {
                 NotchCapsuleCaptureStrip(symbol: options.selectedTool.systemImageName, geometry: service.geometry,
@@ -141,8 +151,9 @@ struct NotchView: View {
                     Group {
                         if floats {
                             // A departing notice keeps its own row while the capsule closes.
-                            NotchCapsuleNoticeView(notice: notice, geometry: service.geometry,
-                                                   size: service.notice == nil ? service.capsuleNoticeSurface(notice)
+                            NotchCapsuleNoticeView(notice: notice, geometry: service.presentationGeometry,
+                                                   size: service.notice == nil
+                                                       ? service.capsuleNoticeSurface(notice, geometry: service.presentationGeometry)
                                                        : service.surfaceSize)
                         } else {
                             NotchNoticeView(notice: notice, geometry: service.geometry, hidesMascot: service.mascotBridging)
@@ -212,7 +223,7 @@ struct NotchView: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         } else if floats {
-            NotchCapsuleRestingView(service: service, size: service.surfaceSize)
+            NotchCapsuleRestingView(service: service, size: service.surfaceSize, displayGeometry: service.presentationGeometry)
                 .transition(companionSwap)
         } else {
             compact
@@ -221,7 +232,7 @@ struct NotchView: View {
     }
 
     /// The island floats as a capsule, whose strips run end to end.
-    private var floats: Bool { service.geometry.floats }
+    private var floats: Bool { service.presentationGeometry.floats }
 
     /// A strip and the companion at rest swap through black, where a
     /// crossfade would show it half faded over the strip's text.
@@ -230,14 +241,15 @@ struct NotchView: View {
     /// `size` is the capsule's; a hanging strip keeps the camera's geometry.
     @ViewBuilder private func activityStrip(_ activity: NotchCompactActivity, size: CGSize) -> some View {
         if floats {
+            let geometry = service.presentationGeometry
             switch activity {
-            case .timer: NotchCapsuleTimerStrip(service: service, size: size)
-            case .watch: NotchCapsuleWatchStrip(service: service, size: size)
-            case .downloads: NotchCapsuleDownloadStrip(service: service, size: size)
-            case .agents: NotchCapsuleAgentStrip(service: service, size: size)
-            case .calendar: NotchCapsuleCalendarStrip(service: service, size: size)
-            case .music: NotchCapsuleMusicStrip(service: service, size: size, interactive: true)
-            case .keepAwake: NotchCapsuleKeepAwakeStrip(service: service, size: size)
+            case .timer: NotchCapsuleTimerStrip(service: service, size: size, displayGeometry: geometry)
+            case .watch: NotchCapsuleWatchStrip(service: service, size: size, displayGeometry: geometry)
+            case .downloads: NotchCapsuleDownloadStrip(service: service, size: size, displayGeometry: geometry)
+            case .agents: NotchCapsuleAgentStrip(service: service, size: size, displayGeometry: geometry)
+            case .calendar: NotchCapsuleCalendarStrip(service: service, size: size, displayGeometry: geometry)
+            case .music: NotchCapsuleMusicStrip(service: service, size: size, displayGeometry: geometry, interactive: true)
+            case .keepAwake: NotchCapsuleKeepAwakeStrip(service: service, size: size, displayGeometry: geometry)
             }
         } else {
             // Handed down, the wings stay as they were drawn while a strip
@@ -777,6 +789,7 @@ struct NotchShape: Shape {
     /// A capsule floating this far inside the top and bottom of the rect,
     /// with its own corners, instead of the outline hanging from the edge.
     var floatingGap: CGFloat? = nil
+    var isCircular = false
     var animatableData: CGFloat {
         get { radius }
         set { radius = newValue }
@@ -784,10 +797,15 @@ struct NotchShape: Shape {
 
     /// The island's outline at a surface of `height`, as its display draws it.
     static func island(height: CGFloat, geometry: NotchGeometry) -> NotchShape {
-        NotchShape(attached: true, radius: NotchLayout.surfaceRadius(height: height), floatingGap: geometry.floatingGap)
+        NotchShape(attached: true, radius: NotchLayout.surfaceRadius(height: height),
+                   floatingGap: geometry.floatingGap, isCircular: geometry.isNativeSatellite)
     }
 
     func path(in rect: CGRect) -> Path {
+        if isCircular {
+            let side = min(rect.width, rect.height)
+            return Path(ellipseIn: CGRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side))
+        }
         guard attached else { return Path(roundedRect: rect, cornerRadius: radius) }
         if let floatingGap { return Path(NotchLayout.capsulePath(in: rect, gap: floatingGap)) }
         let shoulder = NotchLayout.shoulder(height: rect.height)

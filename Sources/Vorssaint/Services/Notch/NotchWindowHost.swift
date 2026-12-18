@@ -92,7 +92,7 @@ final class NotchWindowHost: NSObject, CAAnimationDelegate {
             guard let self else { return nil }
             return self.currentGeometry.cameraCenterX - self.panel.frame.minX - self.canvas.convert(CGPoint.zero, to: nil).x
         }
-        canvas.setFloatingGap(geometry.floatingGap)
+        canvas.setSilhouette(floatingGap: geometry.floatingGap, isCircular: geometry.isNativeSatellite)
         canvas.layoutSubtreeIfNeeded()
         appliedFrame = panel.frame
         overlaySpace?.add(panel)
@@ -259,9 +259,16 @@ final class NotchWindowHost: NSObject, CAAnimationDelegate {
     func present(size: CGSize, geometry: NotchGeometry, animated: Bool, transitionContent: NotchContentTransition = .none,
                  quickAccess: NotchQuickAccessConfiguration? = nil, revealFromHidden: Bool = false,
                  hideWhenSettled: Bool = false, usesGlass: Bool = false, steady: Bool = false) {
-        // Choosing the capsule or the notch redraws the island at once, even
-        // at a size it already has.
-        canvas.setFloatingGap(geometry.floatingGap)
+        let nativeRelocation = (geometry.avoidsNativeIsland || currentGeometry.avoidsNativeIsland)
+            && geometry.screen == currentGeometry.screen
+            && (geometry.avoidsNativeIsland != currentGeometry.avoidsNativeIsland
+                || geometry.isNativeSatellite != currentGeometry.isNativeSatellite
+                || geometry.floatingDrop != currentGeometry.floatingDrop
+                || (geometry.cameraCenterX < geometry.screen.midX) != (currentGeometry.cameraCenterX < geometry.screen.midX))
+        // A relocation installs the new silhouette only after the old window is offscreen.
+        if !nativeRelocation {
+            canvas.setSilhouette(floatingGap: geometry.floatingGap, isCircular: geometry.isNativeSatellite)
+        }
         hidesWhenSettled = hideWhenSettled
         if relocationHidden { panel.holdsWave = !hideWhenSettled }
         if hideWhenSettled {
@@ -286,8 +293,10 @@ final class NotchWindowHost: NSObject, CAAnimationDelegate {
             frameProbe = probe
             probe.attach(level: panel.level, screen: geometry.screen)
         }
-        let canAnimate = animated && !relocationHidden && (isPresented || revealing)
-            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let motionAllowed = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        // A resize spring can cross the system island, or turn a circle into a bar.
+        let canAnimate = motionAllowed && !nativeRelocation && !geometry.isNativeSatellite
+            && !currentGeometry.isNativeSatellite && !relocationHidden && (isPresented || revealing)
         let previousGutter = quickAccessConfiguration == nil ? 0 : NotchQuickAccessLayout.gutter
         let previousBottom = quickAccessBottomInset(for: targetSize, geometry: currentGeometry)
         let previousFrame = currentGeometry.frame(for: CGSize(width: targetSize.width + previousGutter * 2, height: targetSize.height + previousBottom))
@@ -300,7 +309,7 @@ final class NotchWindowHost: NSObject, CAAnimationDelegate {
         let gutter = quickAccessConfiguration == nil ? 0 : NotchQuickAccessLayout.gutter
         let bottom = quickAccessBottomInset(for: size, geometry: geometry)
         let frame = geometry.frame(for: CGSize(width: size.width + gutter * 2, height: size.height + bottom))
-        let changesFrame = revealing || relocationHidden || (hideWhenSettled && !canAnimate) || size != targetSize
+        let changesFrame = revealing || relocationHidden || nativeRelocation || (hideWhenSettled && !canAnimate) || size != targetSize
             || frame != previousFrame || (!isAnimating && panel.frame != appliedFrame)
         targetUsesGlass = usesGlass
         if canvas.backdropPresentation.stripHeight != geometry.stripHeight {
@@ -352,7 +361,12 @@ final class NotchWindowHost: NSObject, CAAnimationDelegate {
         currentGeometry = geometry
         resizeCount += 1
         guard canAnimate, sameScreen || revealing, let previousPath else {
+            let firstSatellite = geometry.isNativeSatellite && !isPresented && !hideWhenSettled
+            let restage = nativeRelocation && !relocationHidden && !hideWhenSettled && orderOutForRelocation()
+            canvas.setSilhouette(floatingGap: geometry.floatingGap, isCircular: geometry.isNativeSatellite)
             settle()
+            if motionAllowed && (firstSatellite || restage) { canvas.animateNativeIslandArrival() }
+            if restage { orderFrontForRelocation() }
             return
         }
 
@@ -1176,6 +1190,7 @@ private final class NotchCanvas: NSView {
     private let edgeMask = CALayer()
     /// Nil hangs the island from the top edge; a capsule floats this far inside it.
     private(set) var floatingGap: CGFloat?
+    private var isCircular = false
     /// The size the silhouette's model path was drawn for.
     private var silhouetteSize = CGSize.zero
     private var outlineEnabled = false
@@ -1278,12 +1293,11 @@ private final class NotchCanvas: NSView {
         updateContrast()
     }
 
-    /// Switching between the capsule and the hanging outline redraws the
-    /// resting island at once. A capsule's outline goes all the way round:
-    /// it floats clear of the screen's edge.
-    func setFloatingGap(_ gap: CGFloat?) {
-        guard floatingGap != gap else { return }
+    /// A detached shape has a closed outline rather than hanging from the screen edge.
+    func setSilhouette(floatingGap gap: CGFloat?, isCircular: Bool) {
+        guard floatingGap != gap || self.isCircular != isCircular else { return }
         floatingGap = gap
+        self.isCircular = isCircular
         stopMotion()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -1403,7 +1417,8 @@ private final class NotchCanvas: NSView {
     /// committed, the presentation layer still describes the previous one,
     /// and a resize starting there would replay a size already left.
     var visiblePath: CGPath? {
-        guard silhouette.animation(forKey: Self.motionKey) != nil else { return silhouette.path.map(inCanvas) }
+        guard silhouette.animation(forKey: Self.motionKey) != nil || silhouette.animation(forKey: Self.circleArrivalKey) != nil
+        else { return silhouette.path.map(inCanvas) }
         return (silhouette.presentation()?.path ?? silhouette.path).map(inCanvas)
     }
 
@@ -1480,7 +1495,7 @@ private final class NotchCanvas: NSView {
     func silhouettePath(for size: CGSize, offset: CGFloat = 0) -> CGPath {
         var translation = CGAffineTransform(translationX: islandX(size) + offset - silhouette.frame.minX, y: 0)
         let path = NotchShape(attached: true, radius: NotchLayout.surfaceRadius(height: size.height),
-                              floatingGap: floatingGap)
+                              floatingGap: floatingGap, isCircular: isCircular)
             .path(in: CGRect(origin: .zero, size: size)).cgPath
         return path.copy(using: &translation) ?? path
     }
@@ -1518,10 +1533,38 @@ private final class NotchCanvas: NSView {
             edge.add(borderAnimation, forKey: Self.motionKey)
         }
     }
+    private static let circleArrivalKey = "notch.circleArrival"
+    private static let nativeFadeKey = "notch.nativeFade"
+
+    func animateNativeIslandArrival() {
+        let duration: CFTimeInterval = isCircular ? 0.22 : 0.14
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        fade.duration = duration
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer?.add(fade, forKey: Self.nativeFadeKey)
+        guard isCircular, let path = silhouette.path else { return }
+        // Both endpoints are circles with the same center. There is no path
+        // between the satellite and the system-owned space it moved away from.
+        let box = path.boundingBoxOfPath
+        let inset = box.width * 0.08
+        let pop = CABasicAnimation(keyPath: "path")
+        pop.fromValue = CGPath(ellipseIn: box.insetBy(dx: inset, dy: inset), transform: nil)
+        pop.toValue = path
+        pop.duration = duration
+        pop.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        silhouette.add(pop, forKey: Self.circleArrivalKey)
+        edge.add(pop, forKey: Self.circleArrivalKey)
+    }
+
     func stopMotion() {
         motionTimeline = nil
         silhouette.removeAnimation(forKey: Self.motionKey)
         edge.removeAnimation(forKey: Self.motionKey)
+        silhouette.removeAnimation(forKey: Self.circleArrivalKey)
+        edge.removeAnimation(forKey: Self.circleArrivalKey)
+        layer?.removeAnimation(forKey: Self.nativeFadeKey)
         backdropDisplayLink?.invalidate()
         backdropDisplayLink = nil
     }

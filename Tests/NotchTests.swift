@@ -1794,8 +1794,54 @@ enum NotchTests {
                      !d.bool(forKey: DefaultsKey.notchCalendarEnabled), "private sources stay opt-in")
     }
 
+    private static func nativeIslandAvoidance(_ suite: TestSuite) {
+        let screen = CGRect(x: -1800, y: 40, width: 1800, height: 1182)
+        let camera = CGRect(x: -947, y: 1174, width: 94, height: 39)
+        let strip = CGRect(x: -998, y: 1174, width: 196, height: 39)
+        let primaryTop: CGFloat = 1240
+        let right = CGRect(x: -870, y: 31, width: 29, height: 29)
+        let left = CGRect(x: -959, y: 31, width: 29, height: 29)
+        let center = CGRect(x: -919, y: 31, width: 38, height: 29)
+        let otherDisplay = right.offsetBy(dx: 1800, dy: 0)
+        let outsideBand = right.offsetBy(dx: 0, dy: 60)
+        func place(_ bounds: [CGRect], room: CGFloat? = 180, showsSatellite: Bool = true,
+                   regular: CGRect = strip) -> NotchNativeIsland.Placement? {
+            let obstruction = NotchNativeIsland.obstruction(from: bounds, primaryTop: primaryTop,
+                                                              camera: camera, screen: screen, barHeight: 54)
+            return NotchNativeIsland.placement(obstruction: obstruction, regular: regular, camera: camera,
+                                               screen: screen, barHeight: 54, sideRoom: room, showsSatellite: showsSatellite)
+        }
+        suite.expect(place([right, otherDisplay, outsideBand]) == .satellite(centerX: -974.5, top: 1213),
+                     "an indicator on the right leaves room on the left on a display with an offset origin")
+        suite.expect(place([left]) == .satellite(centerX: -825.5, top: 1213),
+                     "an indicator on the left leaves room on the right")
+        suite.expect(place([center]) == .satellite(centerX: -825.5, top: 1213),
+                     "a centered obstruction prefers the right when either side fits")
+        suite.expect(place([left], room: 49) == .satellite(centerX: -825.5, top: 1213),
+                     "the round badge fits in a gap too narrow for an activity strip")
+        suite.expect(place([left, right], room: 49) == .satellite(centerX: -900, top: 1160)
+                     && place([right], room: nil) == .satellite(centerX: -900, top: 1160),
+                     "crowded or unmeasured menus move the capsule below the bar")
+        suite.expect(place([right], showsSatellite: false) == .below(top: 1160),
+                     "an open panel moves straight down instead of occupying either side of the menu bar")
+        suite.expect(place([]) == nil && place([otherDisplay, outsideBand]) == nil
+                     && place([right], regular: strip.offsetBy(dx: 0, dy: -80)) == nil,
+                     "cleared or unrelated indicators leave the configured placement unchanged")
+        suite.expect(NotchNativeIsland.diameter(cameraHeight: 38.5) == 38
+                     && NotchNativeIsland.diameter(cameraHeight: 52) == 40,
+                     "badge diameter follows the camera up to a compact maximum")
+        let geometry = NotchGeometry(screen: screen, safeAreaTop: 0, cameraWidth: 0)
+            .nativeIslandSatellite.avoidingNativeIsland(centerX: -825.5, top: 1213)
+        let size = CGSize(width: 39, height: 39)
+        let frame = geometry.frame(for: size)
+        suite.expect(geometry.contains(CGPoint(x: frame.midX, y: frame.midY), in: size)
+                     && !geometry.contains(CGPoint(x: frame.minX + 1, y: frame.minY + 1), in: size),
+                     "the round badge does not claim the transparent corners of its window")
+    }
+
     static func run(_ suite: TestSuite) {
         cameraIsland(suite)
+        nativeIslandAvoidance(suite)
         shortcutContracts(suite)
         let previewStrip: CGFloat = 37
         suite.expect(NotchTranslucentTint.opacity(atDepth: previewStrip, stripHeight: previewStrip,

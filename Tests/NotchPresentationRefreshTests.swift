@@ -246,7 +246,14 @@ enum NotchPresentationRefreshContract {
         var homeControls: [NotchControlItem] = []
         var expandedGeometry: NotchGeometry { geometry }
         var compactActivityGeometry: NotchGeometry { geometry.compactTimerGeometry(showsDownloads: false) }
-        var surfaceSize: CGSize {
+        var nativeOverride: NotchNativeIsland.Presentation?
+        var nativePresentation: NotchNativeIsland.Presentation?
+        var presentationGeometry: NotchGeometry { nativePresentation?.geometry ?? geometry }
+        func syncNativeIslandMonitoring() {}
+        func nativeObstruction(on geometry: NotchGeometry) -> CGRect? { nil }
+        func nativeIslandPresentation(for base: NotchGeometry, size: CGSize) -> NotchNativeIsland.Presentation? { nativeOverride }
+        var surfaceSize: CGSize { nativePresentation?.satelliteSize ?? regularSurfaceSize }
+        var regularSurfaceSize: CGSize {
             if fullscreenCompact { return geometry.restingSize(showsContent: false) }
             if captureControls != nil { return captureControlsCollapsed ? geometry.collapsed : geometry.peek }
             if !expanded, compactActivityIsVisible { return compactActivityGeometry.compactActivitySize }
@@ -419,6 +426,21 @@ enum NotchPresentationRefreshContract {
     }
 
     static func run(_ suite: TestSuite) {
+        let displaced = Service()
+        displaced.expanded = false
+        displaced.compactActivityIsVisible = true
+        let size = CGSize(width: 32, height: 32)
+        let satellite = displaced.geometry.nativeIslandSatellite.avoidingNativeIsland(centerX: 550, top: 888)
+        displaced.nativeOverride = .init(geometry: satellite, satelliteSize: size)
+        displaced.refreshPresentation()
+        suite.expect(displaced.windowHost?.frame == satellite.frame(for: size)
+                     && displaced.windowHost?.activationRect == CGRect(origin: .zero, size: size),
+                     "the detached capsule and its activation target move together")
+        displaced.nativeOverride = nil
+        displaced.refreshPresentation()
+        suite.expect(displaced.windowHost?.frame.midX == displaced.geometry.cameraCenterX
+                     && displaced.windowHost?.activationRect.width == displaced.geometry.cameraWidth,
+                     "clearing the native indicator restores the original frame and camera activation area")
         compactMusicDepartureChecks(suite)
         mascotYieldChecks(suite)
         UserDefaults.standard.hides = false

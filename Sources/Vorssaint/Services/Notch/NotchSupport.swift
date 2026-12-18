@@ -2299,16 +2299,18 @@ struct NotchGeometry: Equatable {
     let cameraHeight: CGFloat
     let isNotched: Bool
     let cameraIsland: Bool
-    let cameraCenterX: CGFloat
+    private(set) var cameraCenterX: CGFloat
+    private(set) var avoidsNativeIsland = false
+    private(set) var isNativeSatellite = false
     let layout: NotchSize
     let customWidth: CGFloat
     let customHeight: CGFloat
     let menuBarHeight: CGFloat
     /// Nil hangs the island from the top edge. A capsule floats this far
     /// inside the menu bar, above and below its strips.
-    let floatingGap: CGFloat?
+    private(set) var floatingGap: CGFloat?
     /// How far a fitted capsule sits below the top of the display, open or closed.
-    let floatingDrop: CGFloat
+    private(set) var floatingDrop: CGFloat
     /// How far past a physical camera an outlined island reaches on each side
     /// and below. The line is drawn inside the island's edge, so an island
     /// that only covers the camera would hide it behind the housing.
@@ -2394,6 +2396,22 @@ struct NotchGeometry: Equatable {
         }
         self.menuBarHeight = max(cameraHeight, barHeight)
         self.compactSideRoom = compactSideRoom
+    }
+
+    var nativeIslandSatellite: NotchGeometry {
+        var result = NotchGeometry(screen: screen, safeAreaTop: 0, cameraWidth: 0, layout: layout,
+                                   menuBarHeight: stripHeight, silhouette: .capsule)
+        result.isNativeSatellite = true
+        result.floatingGap = 0
+        return result
+    }
+
+    func avoidingNativeIsland(centerX: CGFloat? = nil, top: CGFloat) -> NotchGeometry {
+        var result = self
+        result.cameraCenterX = centerX ?? cameraCenterX
+        result.floatingDrop = screen.maxY - top
+        result.avoidsNativeIsland = true
+        return result
     }
 
     /// The island floats in the menu bar instead of hanging from the top edge.
@@ -2927,6 +2945,11 @@ struct NotchGeometry: Equatable {
 
     func contains(_ point: CGPoint, in size: CGSize) -> Bool {
         let frame = self.frame(for: size)
+        if isNativeSatellite {
+            let dx = point.x - frame.midX, dy = point.y - frame.midY
+            let radius = min(frame.width, frame.height) / 2
+            return dx * dx + dy * dy < radius * radius
+        }
         // Match the flipped native view: the top edge belongs to the island.
         return CGRect(origin: .zero, size: size).contains(
             CGPoint(x: point.x - frame.minX, y: frame.maxY - point.y))

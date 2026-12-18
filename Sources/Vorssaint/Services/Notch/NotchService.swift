@@ -214,6 +214,7 @@ final class NotchService: ObservableObject {
         if active {
             guard !yieldingToSearch else { return }
             yieldingToSearch = true
+            stopNativeIslandMonitoring()
             hoverWork?.cancel()
             hoverWork = nil
             inside = false
@@ -303,6 +304,11 @@ final class NotchService: ObservableObject {
     private var ownInputSourceID: String?
     private var notchNeedsMonitor = false
     private var menuSpaceTimer: Timer?
+    private var nativeIslandTimer: Timer?
+    private var nativeIslandReading = false
+    private var nativeIslandGeneration = 0
+    private var nativeIndicatorBounds: [CGRect] = []
+    @Published private var nativePresentation: NotchNativeIsland.Presentation?
     private var appFullscreenTimer: Timer?
     private var appFullscreenDisplays: Set<CGDirectDisplayID> = []
     private var menuSpaceReading = false
@@ -582,9 +588,10 @@ final class NotchService: ObservableObject {
     }
 
     var showsCompactActivityPicker: Bool {
+        // Opening the picker would move a satellite out from under the pointer.
         (inside || activityPickerMenuOpen) && !hiddenInFullscreen && !hiddenUntilHover && !expanded && !peeking
             && !dragPlaceholder && notice == nil && captureControls == nil
-            && compactActivities.count > 1
+            && nativeObstruction(on: geometry) == nil && compactActivities.count > 1
     }
 
     var compactActivityPickerLayout: NotchActivityPickerLayout {
@@ -985,7 +992,11 @@ final class NotchService: ObservableObject {
             capturesAudio: captureControls?.selectedTool.capturesAudio == true)
     }
 
-    var surfaceSize: CGSize {
+    var presentationGeometry: NotchGeometry { nativePresentation?.geometry ?? geometry }
+    var presentationShift: CGFloat { nativePresentation?.geometry.surfaceShift ?? surfaceShift }
+    var surfaceSize: CGSize { nativePresentation?.satelliteSize ?? regularSurfaceSize }
+
+    private var regularSurfaceSize: CGSize {
         if let capsule = capsuleSurfaceSize { return capsule }
         if fullscreenCompact { return geometry.bareCutout }
         if captureControls != nil {
@@ -1063,7 +1074,8 @@ final class NotchService: ObservableObject {
     }
 
     /// A notice's own capsule, which it keeps while the island closes around it.
-    func capsuleNoticeSurface(_ notice: NotchNotice) -> CGSize {
+    func capsuleNoticeSurface(_ notice: NotchNotice, geometry: NotchGeometry? = nil) -> CGSize {
+        let geometry = geometry ?? self.geometry
         let layout = NotchCapsuleLayout.self
         guard let content = notice.notification else {
             return layout.surface(content: layout.noticeContent(title: notice.title, detail: notice.detail,
@@ -1350,6 +1362,8 @@ final class NotchService: ObservableObject {
         gesture = NotchGestureSupport()
         sectionScroll = NotchSectionScroll()
         stopMenuSpaceMonitoring()
+        stopNativeIslandMonitoring()
+        nativePresentation = nil
         geometry.compactSideRoom = nil
         hoverWork?.cancel(); hoverWork = nil
         noticeWork?.cancel(); noticeWork = nil
@@ -1666,7 +1680,9 @@ final class NotchService: ObservableObject {
                       self.captureControls == nil, (self.notice == nil || self.hiddenUntilHover), !self.dragPlaceholder,
                       self.hoverOpeningEnabled,
                       self.windowHost?.blocksHoverReveal() == false,
-                      self.geometry.contains(NSEvent.mouseLocation, in: self.watchesHiddenHover ? self.geometry.collapsed : self.surfaceSize) else { return }
+                      (self.watchesHiddenHover
+                          ? self.geometry.contains(NSEvent.mouseLocation, in: self.geometry.collapsed)
+                          : self.windowHost?.containsHover(NSEvent.mouseLocation) == true) else { return }
                 // Following the closed island ends as it opens or peeks.
                 self.removeHoverExitMonitors()
                 if UserDefaults.standard.bool(forKey: DefaultsKey.notchHoverExpands) {
@@ -1760,7 +1776,7 @@ final class NotchService: ObservableObject {
             guard self.running, !self.suspended, self.inside, !self.hoverState.suppressed, !self.pinned, !self.heldDrag,
                   !self.keepsWorkingSurface, self.holdsNotification, self.notice?.notificationID == id, !self.noticeExpanded,
                   UserDefaults.standard.bool(forKey: DefaultsKey.notchOpenOnHover),
-                  self.geometry.contains(NSEvent.mouseLocation, in: self.surfaceSize) else { return }
+                  self.windowHost?.containsHover(NSEvent.mouseLocation) == true else { return }
             self.mutatePresentation(transitionContent: .reveal) { self.peeking = false; self.noticeExpanded = true }
             self.provideHapticFeedback()
         }
@@ -2658,8 +2674,9 @@ final class NotchService: ObservableObject {
         }
         // A strip naming its song leaves with its name, and a held song with
         // what it showed through a reading without one.
+        let snapshotGeometry = presentationGeometry.floats ? presentationGeometry : compactActivityGeometry
         var shown = musicStripSnapshot(for: NotchCompactMusicSnapshot(playback: playback, artwork: artwork,
-                                                                      tint: tint, geometry: compactActivityGeometry))
+                                                                      tint: tint, geometry: snapshotGeometry))
         shown.namedWing = namedMusicWings?.leading
         shown.namesSong = musicStripNamesSong
         presentedMusic = shown
@@ -2667,6 +2684,7 @@ final class NotchService: ObservableObject {
 
     func refreshPresentation(animated: Bool = true, transitionContent: NotchContentTransition = .none,
                              revealFromSearch: Bool = false) {
+        syncNativeIslandMonitoring()
         guard !yieldingToSearch else {
             windowHost?.hide(animated: false)
             return
@@ -2733,7 +2751,13 @@ final class NotchService: ObservableObject {
             return
         }
         let access = NotchQuickAccessConfiguration.current()
-        let size = surfaceSize
+        var presented = expanded ? expandedGeometry : geometry
+        presented.surfaceShift = surfaceShift
+        let regularSize = regularSurfaceSize
+        let adjusted = nativeIslandPresentation(for: presented, size: regularSize)
+        if nativePresentation != adjusted { nativePresentation = adjusted }
+        if let adjusted { presented = adjusted.geometry }
+        let size = adjusted?.satelliteSize ?? regularSize
         let contentTransition = compactMusicTransition(transitionContent, animated: animated)
         if captureControls == nil {
             // A simulated cutout yields to the menu bar when it reappears in full screen.
@@ -2755,8 +2779,6 @@ final class NotchService: ObservableObject {
            !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             NotificationCenter.default.post(name: .notchMascotRestYields, object: nil)
         }
-        var presented = expanded ? expandedGeometry : geometry
-        presented.surfaceShift = surfaceShift
         windowHost?.present(size: size, geometry: presented, animated: animated,
                             transitionContent: contentTransition,
                             quickAccess: expanded && captureControls == nil && !showingCommandBar && !access.buttons.isEmpty
@@ -2771,7 +2793,7 @@ final class NotchService: ObservableObject {
         // capsule may sit below the display edge, so publish the island's
         // actual bottom inset as the controls collapse or reopen.
         captureControls?.onCaptureControlsSurfaceChange?(
-            geometry.screen, geometry.floatingDrop + size.height)
+            presented.screen, presented.floatingDrop + size.height)
         // Closing can shrink the island away from a pointer that has not moved,
         // with no boundary crossing to report it. Only a pointer still over the
         // island may keep its next approach from opening it.
@@ -2781,6 +2803,8 @@ final class NotchService: ObservableObject {
             activationRect = captureControlsCollapsed ? CGRect(origin: .zero, size: size) : .zero
         } else if notice != nil || dragPlaceholder {
             activationRect = .zero
+        } else if adjusted?.satelliteSize != nil {
+            activationRect = CGRect(origin: .zero, size: size)
         } else if showsCompactActivityPicker {
             let strip = compactActivityGeometry.compactActivitySize
             activationRect = compactActivityGeometry.activationArea(
@@ -2798,12 +2822,12 @@ final class NotchService: ObservableObject {
                 guard let self else { return }
                 self.hoverWork?.cancel()
                 // Playing or pausing from a capsule's bars opens nothing, so hover carries on.
-                if !(self.geometry.floats && self.musicStripShowsControl) { self.hoverState.close(pointerInside: true) }
+                if !(self.presentationGeometry.floats && self.musicStripShowsControl) { self.hoverState.close(pointerInside: true) }
             }, activate: { [weak self] in
                 guard let self else { return }
                 if self.captureControls != nil { self.expandCaptureControls() }
                 // The capsule's button covers its music bars too, which play or pause there.
-                else if self.geometry.floats, self.musicStripShowsControl { self.toggleMusicStripSong() }
+                else if self.presentationGeometry.floats, self.musicStripShowsControl { self.toggleMusicStripSong() }
                 else if !self.expanded, self.compactActivity == .calendar {
                     self.openCountdownEvent()
                 } else { self.toggle() }
@@ -3039,7 +3063,7 @@ final class NotchService: ObservableObject {
     /// A capsule is as wide as what it shows of the song, here or on another display.
     private func refreshCapsuleMusic() {
         guard compactActivity == .music,
-              geometry.floats || mirrors.values.contains(where: { $0.model.geometry.floats }) else { return }
+              presentationGeometry.floats || mirrors.values.contains(where: { $0.model.geometry.floats }) else { return }
         refreshPresentation()
     }
 
@@ -3136,7 +3160,7 @@ final class NotchService: ObservableObject {
             guard self.inside, self.musicStripPointer == .cover, self.musicStripAnswers(.cover) else { return }
             self.musicStripNamed = true
             self.musicStripFitsInPlace = true
-            if self.geometry.floats { self.refreshCapsuleMusic() } else { self.refreshPresentation() }
+            if self.presentationGeometry.floats { self.refreshCapsuleMusic() } else { self.refreshPresentation() }
             self.syncHoverExitMonitoring(entered: true, point: NSEvent.mouseLocation)
         }
         musicNamingWork = work
@@ -3266,9 +3290,15 @@ final class NotchService: ObservableObject {
                 }
                 continue
             }
-            let (strip, size) = mirrorSurface(on: base, activity: activity)
+            var (strip, size) = mirrorSurface(on: base, activity: activity)
             var presented = base
             presented.surfaceShift = strip.compactActivityShift
+            if let adjusted = nativeIslandPresentation(for: presented, size: size, isMirror: true),
+               let satelliteSize = adjusted.satelliteSize {
+                presented = adjusted.geometry
+                strip = presented
+                size = satelliteSize
+            }
             let mirror = mirrors[id] ?? makeMirror(geometry: presented, size: size)
             mirrors[id] = mirror
             if mirror.model.outline != outline || mirror.model.timerOutline != (activity == .timer) {
@@ -3280,7 +3310,8 @@ final class NotchService: ObservableObject {
             if mirror.host.panel.sharingType != sharing { mirror.host.panel.sharingType = sharing }
             let revealing = !mirror.model.shown
             let previous = mirror.model.activity
-            guard mirror.model.update(geometry: base, strip: strip, size: size, activity: activity) || revealing else { continue }
+            guard mirror.model.update(geometry: presented.avoidsNativeIsland ? presented : base,
+                                      strip: strip, size: size, activity: activity) || revealing else { continue }
             mirror.model.shown = true
             // Shown at once where the island just left, so the two trade places.
             mirror.host.present(size: size, geometry: presented, animated: !revealing,
@@ -3367,7 +3398,8 @@ final class NotchService: ObservableObject {
 
     private var screenEdgeClickArea: CGRect? {
         guard running, !suspended, !expanded, captureControls == nil, notice == nil,
-              !dragPlaceholder, !heldDrag, let panel, panel.isVisible, !panel.ignoresMouseEvents else { return nil }
+              !dragPlaceholder, !heldDrag, !presentationGeometry.avoidsNativeIsland,
+              let panel, panel.isVisible, !panel.ignoresMouseEvents else { return nil }
         let geometry = compactActivityIsVisible ? compactActivityGeometry : self.geometry
         let area = geometry.activationArea(in: surfaceSize, hasHeader: peeking, compactActivity: compactActivityIsVisible)
         guard !area.isEmpty else { return nil }
@@ -3437,6 +3469,76 @@ final class NotchService: ObservableObject {
         screenEdgeClickMonitors.forEach(NSEvent.removeMonitor)
         screenEdgeClickMonitors.removeAll()
         screenEdgePressArea = nil
+    }
+
+    private func nativeObstruction(on geometry: NotchGeometry) -> CGRect? {
+        guard geometry.cameraIsland, !nativeIndicatorBounds.isEmpty else { return nil }
+        let primaryTop = NSScreen.screens.first?.frame.maxY ?? geometry.screen.maxY
+        var centered = geometry
+        centered.surfaceShift = 0
+        return NotchNativeIsland.obstruction(from: nativeIndicatorBounds, primaryTop: primaryTop,
+                                             camera: centered.frame(for: centered.bareCutout),
+                                             screen: geometry.screen, barHeight: geometry.menuBarHeight)
+    }
+
+    private func nativeIslandPresentation(for base: NotchGeometry, size: CGSize,
+                                          isMirror: Bool = false) -> NotchNativeIsland.Presentation? {
+        guard let obstruction = nativeObstruction(on: base), isMirror || !fullscreenCompact else { return nil }
+        var centered = base
+        centered.surfaceShift = 0
+        let camera = centered.frame(for: centered.bareCutout)
+        let regular = base.frame(for: size)
+        let showsSatellite = isMirror || (!expanded && !peeking && !dragPlaceholder && captureControls == nil && !noticeExpanded)
+        switch NotchNativeIsland.placement(obstruction: obstruction, regular: regular, camera: camera, screen: base.screen,
+                                          barHeight: base.menuBarHeight, sideRoom: base.compactSideRoom,
+                                          showsSatellite: showsSatellite) {
+        case .satellite(let centerX, let top):
+            let diameter = NotchNativeIsland.diameter(cameraHeight: camera.height)
+            let satellite = base.nativeIslandSatellite.avoidingNativeIsland(centerX: centerX, top: top)
+            return .init(geometry: satellite, satelliteSize: CGSize(width: diameter, height: diameter))
+        case .below(let top):
+            return .init(geometry: base.avoidingNativeIsland(top: top), satelliteSize: nil)
+        case nil: return nil
+        }
+    }
+
+    private func syncNativeIslandMonitoring() {
+        guard running, !suspended, !yieldingToSearch, !hidesEmptyIsland || showsOnAllDisplays,
+              geometry.cameraIsland || (showsOnAllDisplays && NSScreen.screens.contains { $0.beaconCameraPill != nil }) else {
+            stopNativeIslandMonitoring()
+            return
+        }
+        guard nativeIslandTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in self?.readNativeIsland() }
+        timer.tolerance = 0.05
+        nativeIslandTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        readNativeIsland()
+    }
+
+    private func stopNativeIslandMonitoring() {
+        guard let timer = nativeIslandTimer else { return }
+        timer.invalidate()
+        nativeIslandTimer = nil
+        nativeIslandGeneration += 1
+        nativeIndicatorBounds = []
+    }
+
+    private func readNativeIsland() {
+        guard !nativeIslandReading else { return }
+        nativeIslandReading = true
+        let generation = nativeIslandGeneration
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let bounds = NotchNativeIsland.indicatorBounds()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.nativeIslandReading = false
+                guard generation == self.nativeIslandGeneration, let bounds,
+                      bounds != self.nativeIndicatorBounds else { return }
+                self.nativeIndicatorBounds = bounds
+                self.refreshPresentation()
+            }
+        }
     }
 
     private func stopMenuSpaceMonitoring() {
@@ -3545,7 +3647,7 @@ final class NotchService: ObservableObject {
         let grows = (room ?? 0) > (geometry.compactSideRoom ?? 0)
         geometry.compactSideRoom = room
         // Losing a safe center must also hide an unchanged bare cutout.
-        if previousSize != surfaceSize || panel?.isVisible != true || room == nil {
+        if previousSize != surfaceSize || panel?.isVisible != true || room == nil || nativeObstruction(on: geometry) != nil {
             refreshPresentation(animated: grows)
         }
     }
@@ -4831,7 +4933,7 @@ extension NotchService {
     func mascotTrack(overActivityStrip size: CGSize) -> NotchMascotTrack? {
         // Switched off, a visit under way still plays out over the strip.
         guard mascotOn || mascotVisit != nil else { return nil }
-        return NotchMascotSupport.track(overActivity: geometry.floats ? geometry : compactActivityGeometry, size: size,
+        return NotchMascotSupport.track(overActivity: presentationGeometry.floats ? presentationGeometry : compactActivityGeometry, size: size,
                                         side: mascotSide)
     }
 
