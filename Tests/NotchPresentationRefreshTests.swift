@@ -50,7 +50,7 @@ enum NotchPresentationRefreshContract {
             }
         }
     }
-    enum NotchContentTransition { case none, reveal, depart, replace }
+
     struct NotchPlayback { let track: Int }
     struct NotchArtworkTint { let value: Int }
     final class NotchMusicService {
@@ -143,7 +143,7 @@ enum NotchPresentationRefreshContract {
                      revealFromHidden: Bool, usesGlass: Bool, steady: Bool) {
             transitions.append(transitionContent)
             self.steady = steady
-            departsContent = transitionContent == .depart
+            departsContent = transitionContent.departsContent
             self.usesGlass = usesGlass
             self.revealFromHidden = revealFromHidden
             onPresent?(size)
@@ -410,7 +410,7 @@ enum NotchPresentationRefreshContract {
         leaving.musicStripNamesSong = false
         leaving.compactActivity = nil
         leaving.compactActivityIsVisible = false
-        suite.expect(leaving.compactMusicTransition(.none, animated: true) == .depart
+        suite.expect(leaving.compactMusicTransition(.none, animated: true) == .inwardDepart
                      && leaving.departingMusic?.namedWing == 140 && leaving.departingMusic?.namesSong == true,
                      "a strip naming its song departs named, as the island shrinks from its named shape")
         leaving.compactActivity = .music
@@ -779,8 +779,24 @@ enum NotchPresentationRefreshContract {
         empty.hidesEmptyIsland = false
         empty.compactActivityIsVisible = true
         empty.refreshPresentation(revealFromSearch: true)
-        suite.expect(empty.panel?.isVisible == true && empty.windowHost?.revealFromHidden == true,
-                     "returning activities animate in after Spotlight closes")
+        suite.expect(empty.panel?.isVisible == true && empty.windowHost?.revealFromHidden == true
+                     && empty.windowHost?.transitions.last == .outwardReveal,
+                     "returning activities widen outwards after Spotlight closes")
+
+        let returningMusic = Service()
+        returningMusic.expanded = false
+        returningMusic.compactActivityIsVisible = true
+        returningMusic.compactActivity = .music
+        returningMusic.rememberPresentedMusic(playback: NotchPlayback(track: 1), artwork: nil, tint: nil)
+        returningMusic.yieldingToSearch = true
+        returningMusic.refreshPresentation()
+        suite.expect(returningMusic.panel?.isVisible == false && returningMusic.presentedMusic?.track == 1,
+                     "search hides a playing strip without losing its snapshot")
+        returningMusic.yieldingToSearch = false
+        returningMusic.refreshPresentation(revealFromSearch: true)
+        suite.expect(returningMusic.panel?.isVisible == true && returningMusic.windowHost?.revealFromHidden == true
+                     && returningMusic.windowHost?.transitions.last == .outwardReveal,
+                     "already-playing music still gets an outward reveal on return from Spotlight")
 
         UserDefaults.standard.hides = true
         for isPhysical in [false, true] {
@@ -932,7 +948,7 @@ enum NotchPresentationRefreshContract {
                                        tint: NotchArtworkTint(value: 2))
         changed.compactActivity = nil
         changed.compactActivityIsVisible = false
-        suite.expect(changed.compactMusicTransition(.none, animated: true) == .depart
+        suite.expect(changed.compactMusicTransition(.none, animated: true) == .inwardDepart
                      && changed.departingMusic?.track == 2 && changed.departingMusic?.artwork === newCover
                      && changed.departingMusic?.tint?.value == 2,
                      "a track and cover changed during playback remain current through departure")
@@ -968,12 +984,12 @@ enum NotchPresentationRefreshContract {
         let closing = Service()
         closing.expanded = false
         closing.presentedMusic = NotchCompactMusicSnapshot(track: 1)
-        suite.expect(closing.compactMusicTransition(.none, animated: true) == .depart
+        suite.expect(closing.compactMusicTransition(.none, animated: true) == .inwardDepart
                      && closing.departingMusic?.track == 1,
                      "closing the last playing source keeps its compact track for the departure")
         closing.compactActivity = .music
         closing.compactActivityIsVisible = true
-        suite.expect(closing.compactMusicTransition(.none, animated: true) == .reveal
+        suite.expect(closing.compactMusicTransition(.none, animated: true) == .outwardReveal
                      && closing.departingMusic == nil,
                      "new playback interrupts a departing track and reveals its replacement")
 
@@ -981,7 +997,7 @@ enum NotchPresentationRefreshContract {
         held.expanded = false
         held.presentedMusic = NotchCompactMusicSnapshot(track: 2)
         held.heldMusic = NotchCompactMusicSnapshot(track: 1)
-        suite.expect(held.compactMusicTransition(.none, animated: true) == .depart && held.departingMusic?.track == 1,
+        suite.expect(held.compactMusicTransition(.none, animated: true) == .inwardDepart && held.departingMusic?.track == 1,
                      "music that stops before a new song's notice departs as the song still on screen")
         held.rememberPresentedMusic(playback: NotchPlayback(track: 2), artwork: nil, tint: nil)
         suite.expect(held.heldMusic == nil && held.presentedMusic == nil,

@@ -64,7 +64,7 @@ enum NotchHoverTests {
                 .contains(CGPoint(x: point.x - rect.minX, y: rect.maxY - point.y)) || controls.contains { $0.contains(point) })
         }
     }
-    enum NotchContentTransition { case none, reveal, dismiss, depart, replace }
+
     enum NotchMusicService {
         static let shared = Reader()
         final class Reader {

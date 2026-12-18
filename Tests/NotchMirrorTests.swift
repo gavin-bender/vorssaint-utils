@@ -23,7 +23,7 @@ enum NotchMirrorContract {
         }
         static func == (left: NSScreen, right: NSScreen) -> Bool { left === right }
     }
-    enum NotchContentTransition { case none, replace }
+
     final class Panel {
         var isVisible = false
         var sharingType = NSWindow.SharingType.readOnly

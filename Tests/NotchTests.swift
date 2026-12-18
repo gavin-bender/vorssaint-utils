@@ -3122,6 +3122,31 @@ enum NotchTests {
         suite.expect(NotchMotion.duration(from: roomy.notice, to: idle)
                < NotchMotion.duration(from: idle, to: roomy.notice),
                "horizontal dismissal remains quicker than opening")
+        // A hidden music strip and one that needs a footer both open sideways.
+        for (from, to) in [(CGSize(width: 210, height: 0), CGSize(width: 290, height: 32)),
+                           (CGSize(width: 210, height: 32), CGSize(width: 210, height: 64))] {
+            let start = NotchMotion.outwardStart(from: from, to: to)
+            let motion = NotchMotion.frames(from: start, to: to)
+            suite.expect(start.width > 0 && start.width < to.width && motion.sizes.last == to
+                         && motion.sizes.allSatisfy { $0.height == to.height },
+                         "music arrives at its final height and grows outward, including under a crowded menu bar")
+        }
+        let musicStrip = CGSize(width: 290, height: 32)
+        for (destination, hiding) in [(CGSize(width: 210, height: 0), true),
+                                      (CGSize(width: 210, height: 28), false)] {
+            let end = NotchMotion.inwardEnd(from: musicStrip, to: destination, hiding: hiding)
+            let motion = NotchMotion.frames(from: musicStrip, to: end, minimumDuration: NotchMotion.departureFadeDuration)
+            suite.expect(end.width < musicStrip.width && motion.sizes.last == end
+                         && motion.sizes.allSatisfy { $0.height == musicStrip.height },
+                         "music contracts inward instead of shrinking up, whether hiding or returning to rest")
+        }
+        let sameWidthRest = CGSize(width: musicStrip.width, height: 28)
+        let sameWidthEnd = NotchMotion.inwardEnd(from: musicStrip, to: sameWidthRest, hiding: false)
+        let sameWidthMotion = NotchMotion.frames(from: musicStrip, to: sameWidthEnd,
+                                                 minimumDuration: NotchMotion.departureFadeDuration)
+        suite.expect(sameWidthMotion.sizes.allSatisfy { $0 == musicStrip }
+                     && sameWidthMotion.duration >= NotchMotion.departureFadeDuration,
+                     "the island waits for the strip to fade before dropping to a shorter resting height")
         // A level passing 99% or 9% keeps its notice and only fits the new width.
         for (from, to) in [(CGSize(width: 315, height: 33), CGSize(width: 329, height: 33)),
                            (CGSize(width: 315, height: 33), CGSize(width: 299, height: 33))] {

@@ -14,8 +14,9 @@ final class CommandBarSpotlightMotion {
     private let fadeKey = "spotlightReveal"
 
     func cancel() {
-        overlay?.orderOut(nil)
+        let window = overlay
         overlay = nil
+        window?.orderOut(nil)
         content?.removeAnimation(forKey: fadeKey)
         content = nil
     }
@@ -33,14 +34,17 @@ final class CommandBarSpotlightMotion {
         animate(layout, opening: true)
     }
 
-    func close(_ layout: CommandBarSpotlightLayout) {
+    func close(_ layout: CommandBarSpotlightLayout, completion: @escaping () -> Void) {
         let interrupted = overlay != nil
         cancel()
-        guard !interrupted, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-        animate(layout, opening: false)
+        guard !interrupted, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            completion()
+            return
+        }
+        animate(layout, opening: false, completion: completion)
     }
 
-    private func animate(_ layout: CommandBarSpotlightLayout, opening: Bool) {
+    private func animate(_ layout: CommandBarSpotlightLayout, opening: Bool, completion: (() -> Void)? = nil) {
         let field = layout.frame(height: layout.compactHeight)
         let area = layout.source.union(field)
         let window = OverlayPanel(contentRect: area, styleMask: [.borderless, .nonactivatingPanel],
@@ -97,6 +101,7 @@ final class CommandBarSpotlightMotion {
         CATransaction.setCompletionBlock { [weak self, weak window] in
             guard let self, let window, self.overlay === window else { return }
             self.cancel()
+            completion?()
         }
         capsule.add(group, forKey: "island")
         CATransaction.commit()

@@ -1326,6 +1326,7 @@ def main():
     capsule_music = (prefix + "        switch activity {\n" + music_case
                      + '        default: preconditionFailure("Only music is measured by this fixture")\n'
                      + "        }\n    }\n#sourceLocation()\n")
+    write("NotchContentTransition.swift", declaration(canvas, "enum NotchContentTransition"))
     write("NotchHover.swift", "import AppKit\nextension NotchHoverTests {\nfinal class Service: State {\n"
           + "var presentationGeometry: NotchGeometry { geometry }\n"
           + "func nativeObstruction(on geometry: NotchGeometry) -> CGRect? { nil }\n"

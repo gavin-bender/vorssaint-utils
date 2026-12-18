@@ -2981,8 +2981,8 @@ struct NotchSessionState {
 /// settles; shrinking, it pulls up ahead of narrowing and never passes its
 /// target, which for a resting island is the camera it hugs.
 enum NotchMotion {
-    /// Departing content has faded out by 0.16 s; the view then swaps it for
-    /// the next content, which fades in once the swap is on screen.
+    static let departureFadeDuration: TimeInterval = 0.16
+    /// Leave time to reach zero opacity before the view swaps its content.
     static let departureHidden: TimeInterval = 0.2
 
     struct Spring: Equatable {
@@ -3096,11 +3096,24 @@ enum NotchMotion {
         return start * CGFloat(1 - spring.progress(at: time))
     }
 
+    /// A short strip reveals its cover and meter side by side, rather than
+    /// clipping them from the top down as its height grows.
+    static func outwardStart(from: CGSize, to: CGSize) -> CGSize {
+        CGSize(width: min(from.width, to.width * 0.86), height: to.height)
+    }
+
+    /// Keep the height fixed until the outgoing content is gone.
+    static func inwardEnd(from: CGSize, to: CGSize, hiding: Bool) -> CGSize {
+        if hiding { return outwardStart(from: to, to: from) }
+        return CGSize(width: to.width, height: from.height)
+    }
+
     /// Sizes at a steady rate, ending exactly at `to`, and where each falls
     /// within the duration, including a centre still on its way there.
     static func frames(from: CGSize, to: CGSize,
-                       steady: Bool = false, offset: CGFloat = 0) -> (sizes: [CGSize], keyTimes: [Double], duration: TimeInterval) {
-        let duration = settlingTime(from: from, to: to, steady: steady, offset: offset)
+                       steady: Bool = false, offset: CGFloat = 0,
+                       minimumDuration: TimeInterval = 0) -> (sizes: [CGSize], keyTimes: [Double], duration: TimeInterval) {
+        let duration = max(minimumDuration, settlingTime(from: from, to: to, steady: steady, offset: offset))
         let count = max(1, Int((duration * 120).rounded(.up)))
         let keyTimes = (0...count).map { Double($0) / Double(count) }
         let sizes = keyTimes.map { $0 == 1 ? to : size(at: duration * $0, from: from, to: to, steady: steady) }

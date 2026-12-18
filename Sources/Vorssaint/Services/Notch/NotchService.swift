@@ -228,7 +228,6 @@ final class NotchService: ObservableObject {
         } else if yieldingToSearch {
             yieldingToSearch = false
             guard running, !suspended else { return }
-            // Search's closing capsule is still retracting above this window.
             refreshPresentation(revealFromSearch: true)
         }
     }
@@ -2388,8 +2387,9 @@ final class NotchService: ObservableObject {
             && windowHost?.containsHover(NSEvent.mouseLocation) == true
         // Slider and key bursts only replace the displayed value. They never
         // restart a window resize or enqueue another layout animation.
+        let arrival: NotchContentTransition = incoming.event == .track ? .outwardReveal : .reveal
         let transition: NotchContentTransition = !noticeCanPresent ? .none
-            : notice == nil ? .reveal : notice?.event != incoming.event || noticeExpanded ? .replace : .none
+            : notice == nil ? arrival : notice?.event != incoming.event || noticeExpanded ? .replace : .none
         let mascotFrom = mascotNoticeBridgeStart(for: incoming)
         // The same notice with a new reading only fits its width, steadily.
         noticeFitsInPlace = noticeCanPresent && !noticeExpanded && !keepsPreview && notice?.event == incoming.event
@@ -2535,8 +2535,8 @@ final class NotchService: ObservableObject {
         noticeWork?.cancel(); noticeWork = nil
         endDeparture()
         let transition: NotchContentTransition = notice == nil || !noticeCanPresent ? .none
-            : noticeExpanded ? .dismiss : .depart
-        let departing = transition == .depart ? notice : nil
+            : noticeExpanded ? .dismiss : notice?.event == .track ? .inwardDepart : .depart
+        let departing = transition.departsContent ? notice : nil
         let mascotBack = mascotNoticeBridgeBackStart(from: departing)
         mutatePresentation(transitionContent: transition) {
             departingNotice = departing
@@ -2652,14 +2652,16 @@ final class NotchService: ObservableObject {
             musicDepartureWork?.cancel(); musicDepartureWork = nil
             departingMusic = nil
             // A new presentation must replace the departure's forward-filled mask.
-            return requested == .none ? (animated ? .reveal : .replace) : requested
+            guard requested == .none else { return requested }
+            return animated ? (musicVisible ? .outwardReveal : .reveal) : .replace
         }
-        guard requested == .none, animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-              panel?.isVisible == true, let presentedMusic, !musicVisible else { return requested }
+        guard requested == .none, animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return requested }
+        if musicVisible { return presentedMusic == nil ? .outwardReveal : requested }
+        guard panel?.isVisible == true, let presentedMusic else { return requested }
         if canKeepDeparting {
             // A held track is the one on screen.
             departingMusic = heldMusic ?? presentedMusic
-            return .depart
+            return .inwardDepart
         }
         // Another compact activity took the same place as the disappearing track.
         return !expanded && !peeking && compactActivity != nil && notice == nil ? .replace : requested
@@ -2729,24 +2731,26 @@ final class NotchService: ObservableObject {
             // so an activity bringing it into view has none to take over from.
             mascotRestedInView = mascotRestsInView && !expanded && !hiddenUntilHover
         }
-        if hiddenUntilHover || (captureControls != nil && captureSelectionInProgress) {
-            finishMusicDeparture()
-            presentedMusic = nil
-            // Hiding the strip ends a hold, as rememberPresentedMusic does, so
-            // a song held as it ended never comes back over the next one.
-            if heldMusic != nil { heldMusic = nil }
-            if hiddenUntilHover { windowHost?.hide(animated: animated, transitionContent: transitionContent) }
-            else { windowHost?.hide(animated: false) }
-            removeScreenEdgeClickMonitors()
-            return
+        let hidesForCapture = captureControls != nil && captureSelectionInProgress
+        let requested = revealFromSearch && transitionContent == .none ? .outwardReveal : transitionContent
+        let contentTransition = compactMusicTransition(requested, animated: animated && !hidesForCapture)
+        defer {
+            if contentTransition == .inwardDepart, departingMusic != nil {
+                if windowHost?.departsContent == true {
+                    let work = DispatchWorkItem { [weak self] in self?.finishMusicDeparture() }
+                    musicDepartureWork = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + NotchMotion.departureHidden, execute: work)
+                } else { finishMusicDeparture() }
+            }
         }
         let open = expanded || peeking || notice != nil || dragPlaceholder || captureControls != nil
-        guard open || (!hidesEmptyIsland && !hiddenAtRestInFullscreen
-            && (geometry.isNotched || geometry.compactSideRoom != nil)) else {
-            finishMusicDeparture()
+        let canRest = !hidesEmptyIsland && !hiddenAtRestInFullscreen && (geometry.isNotched || geometry.compactSideRoom != nil)
+        guard !hiddenUntilHover, !hidesForCapture, open || canRest else {
+            // Hiding ends the hold so an old song cannot come back over the next one.
+            // Keep the already-captured departing strip until its fade is done.
             presentedMusic = nil
             if heldMusic != nil { heldMusic = nil }
-            windowHost?.hide(animated: animated, transitionContent: transitionContent)
+            windowHost?.hide(animated: animated && !hidesForCapture, transitionContent: contentTransition)
             removeScreenEdgeClickMonitors()
             return
         }
@@ -2758,7 +2762,6 @@ final class NotchService: ObservableObject {
         if nativePresentation != adjusted { nativePresentation = adjusted }
         if let adjusted { presented = adjusted.geometry }
         let size = adjusted?.satelliteSize ?? regularSize
-        let contentTransition = compactMusicTransition(transitionContent, animated: animated)
         if captureControls == nil {
             // A simulated cutout yields to the menu bar when it reappears in full screen.
             panel?.level = hiddenInFullscreen && !geometry.isNotched && !NotchSupport.coversMenus()
@@ -2838,13 +2841,6 @@ final class NotchService: ObservableObject {
         if panel?.isVisible != true, mirrorHeldForArrival == nil { panel?.orderFrontRegardless() }
         let music = NotchMusicService.shared
         rememberPresentedMusic(playback: music.playback, artwork: music.artwork, tint: music.artworkTint)
-        if contentTransition == .depart {
-            if windowHost?.departsContent == true {
-                let work = DispatchWorkItem { [weak self] in self?.finishMusicDeparture() }
-                musicDepartureWork = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + NotchMotion.departureHidden, execute: work)
-            } else { finishMusicDeparture() }
-        }
         syncScreenEdgeClicks()
     }
 
@@ -3315,7 +3311,8 @@ final class NotchService: ObservableObject {
             mirror.model.shown = true
             // Shown at once where the island just left, so the two trade places.
             mirror.host.present(size: size, geometry: presented, animated: !revealing,
-                                transitionContent: !revealing && previous != activity ? .replace : .none)
+                                transitionContent: !revealing && previous != activity
+                                    ? (activity == .music ? .outwardReveal : .replace) : .none)
             mirror.host.setActivationArea(CGRect(origin: .zero, size: size),
                                           title: FeatureStrings.notch(L10n.shared.language).open,
                                           willPress: {}, activate: { [weak self] in self?.bringIsland(to: id) })
@@ -4222,10 +4219,10 @@ final class NotchService: ObservableObject {
             let music = NotchMusicService.shared
             music.$playback.combineLatest(music.$artwork, music.$artworkTint)
                 .sink { [weak self] playback, artwork, tint in
-                    // @Published sends before storing the new value. Keep the last
-                    // visible track and cover before playback disappears.
-                    guard playback != nil else { return }
-                    self?.rememberPresentedMusic(playback: playback, artwork: artwork, tint: tint)
+                    // Metadata can arrive before the refresh that brings the strip
+                    // on screen. Only update a strip that was already presented.
+                    guard let self, self.presentedMusic != nil, self.compactMusicIsVisible, playback != nil else { return }
+                    self.rememberPresentedMusic(playback: playback, artwork: artwork, tint: tint)
                 }.store(in: &subscriptions)
             // Received at once, before the reading that ends the song is
             // published, so the strip leaves as its own song, cover included.

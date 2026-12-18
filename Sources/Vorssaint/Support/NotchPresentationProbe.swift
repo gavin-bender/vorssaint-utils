@@ -298,6 +298,36 @@ enum NotchPresentationProbe {
             host.hide(animated: true)
             host.hide(animated: false)
             if host.panel.isVisible { failures.append("nonanimated withdrawal did not hide the island immediately") }
+
+            let strip = geometry.notice
+            host.present(size: strip, geometry: geometry, animated: true,
+                         transitionContent: .outwardReveal, revealFromHidden: true)
+            if !reduceMotion {
+                if host.motionProbeStart?.height != strip.height || (host.motionProbeStart?.width ?? strip.width) >= strip.width {
+                    failures.append("the compact music reveal did not start at full height with narrower sides")
+                }
+                if !host.contentProbeGrowing { failures.append("the compact music reveal lacked outward content growth") }
+            }
+            host.panel.orderFrontRegardless()
+            advance(0.08)
+            if !reduceMotion && (abs(host.visibleFrame.height - geometry.frame(for: strip).height) > 0.5
+                                || host.contentProbeGrowthDrift > 0.5) {
+                failures.append("compact music grew vertically or drifted away from its centre during reveal")
+            }
+            advance(0.6)
+            let shown = host.visibleFrame
+            host.hide(animated: true, transitionContent: .inwardDepart)
+            if !reduceMotion, !host.departsContent || !host.contentProbeGrowing {
+                failures.append("the outgoing music strip was not held while scaling down")
+            }
+            advance(0.08)
+            if !reduceMotion && (!host.panel.isVisible || host.visibleFrame.width >= shown.width
+                                || abs(host.visibleFrame.height - shown.height) > 0.5
+                                || host.contentProbeGrowthDrift > 0.5) {
+                failures.append("music dismissal did not contract in place at full height before hiding")
+            }
+            advance(0.6)
+            if host.panel.isVisible { failures.append("music dismissal did not hide the panel after contracting") }
             host.close()
         }
         return failures
@@ -756,7 +786,7 @@ enum NotchPresentationProbe {
             if !reduceMotion { failures.append("opening has no intermediate frames") }
         }
         if !reduceMotion, host.contentProbeGrowthDrift > 0.5 {
-            failures.append("growing content left the island's top centre: \(host.contentProbeGrowthDrift)")
+            failures.append("growing content drifted from the widget's centre: \(host.contentProbeGrowthDrift)")
         }
         if !reduceMotion {
             let reserved = NotchMotion.reservation(NotchMotion.envelope(from: geometry.collapsed, to: geometry.expanded),

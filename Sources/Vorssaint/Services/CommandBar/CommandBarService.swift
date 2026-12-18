@@ -453,7 +453,7 @@ final class CommandBarService: ObservableObject {
                 cameraPill: screen.beaconCameraPill)
         }
         #if BEACON
-        if spotlightLayout != nil { NotchService.shared.yieldToSearch(true) }
+        NotchService.shared.yieldToSearch(spotlightLayout != nil)
         #endif
         panel.level = spotlightLayout?.joinsCamera == true ? CommandBarSpotlightMotion.level : .floating
         let style = spotlightLayout == nil ? NotchMascotSupport.commandBarStyle() : nil
@@ -627,14 +627,19 @@ final class CommandBarService: ObservableObject {
         }
         restoreSuspendedInputSource()
         removeMonitors()
-        if presented == .spotlight, let layout = spotlightLayout, let panel, panel.isVisible {
-            spotlightMotion.close(layout)
-        }
+        let closingLayout = presented == .spotlight && panel?.isVisible == true ? spotlightLayout : nil
         panel?.orderOut(nil)
         spotlightMorph.cancel()
-        #if BEACON
-        if presented == .spotlight { NotchService.shared.yieldToSearch(false) }
-        #endif
+        if presented == .spotlight {
+            let restoreIsland = {
+                #if BEACON
+                NotchService.shared.yieldToSearch(false)
+                #endif
+            }
+            // The closing capsule covers the start of the island's reveal.
+            if let closingLayout { spotlightMotion.close(closingLayout, completion: restoreIsland) }
+            else { restoreIsland() }
+        }
         awaitsAnswers = false
         pendingKeys = []
         if let dropped {
