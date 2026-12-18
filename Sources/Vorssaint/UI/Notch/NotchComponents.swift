@@ -142,6 +142,7 @@ extension AnyTransition {
 }
 
 struct NotchIconButton: View {
+    @ObservedObject private var beaconTheme = BeaconTheme.shared
     let symbol: String
     let title: String
     var selected = false
@@ -152,7 +153,7 @@ struct NotchIconButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(selected ? .white : .white.opacity(0.55))
+                .foregroundStyle(selected ? beaconTheme.palette?.dark.accentColor ?? .white : .white.opacity(0.55))
                 .contentTransition(.symbolEffect(.replace))
                 .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: symbol)
                 .frame(width: 28, height: 28)
@@ -538,6 +539,7 @@ struct NotchWindowBackground: View {
 /// Keep the upper content dark and open the lower surface into a refractive lip.
 struct NotchSurfaceBackground: View {
     @ObservedObject var presentation: NotchBackdropPresentation
+    @ObservedObject private var beaconTheme = BeaconTheme.shared
     let glass: Bool
     var translucent = false
     @Environment(\.colorSchemeContrast) private var contrast
@@ -577,9 +579,11 @@ struct NotchSurfaceBackground: View {
                         #if BEACON
                         // Black behind the hardware and bar. Only the page below
                         // it transmits the desktop, matching the Command Bar.
+                        let palette = beaconTheme.palette?.dark
+                        let rim = palette?.borderColor ?? .white
                         ZStack(alignment: .top) {
-                            Color.black.opacity(contrast == .increased ? 0.78 : 0.48)
-                            shape.stroke(LinearGradient(colors: [.white.opacity(0.18), .clear, .white.opacity(0.21)],
+                            (palette?.surfaceColor ?? .black).opacity(contrast == .increased ? 0.78 : 0.48)
+                            shape.stroke(LinearGradient(colors: [rim.opacity(0.18), .clear, rim.opacity(0.21)],
                                                         startPoint: .topLeading, endPoint: .bottomTrailing),
                                          lineWidth: 1.5)
                             VStack(spacing: 0) {

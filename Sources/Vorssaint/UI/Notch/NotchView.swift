@@ -10,6 +10,7 @@ struct NotchView: View {
     @ObservedObject private var music = NotchMusicService.shared
     @ObservedObject private var launcher = QuickLauncherService.shared
     @ObservedObject private var updates = UpdateService.shared
+    @ObservedObject private var beaconTheme = BeaconTheme.shared
     @AppStorage(DefaultsKey.notchLiquidGlassEnabled) private var glass = false
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -33,7 +34,7 @@ struct NotchView: View {
                 transaction.animation = .easeInOut(duration: NotchMascotMotion.restCrossfade)
             }
             .frame(width: service.surfaceSize.width, height: service.surfaceSize.height, alignment: .top)
-            .foregroundStyle(.white)
+            .foregroundStyle(beaconTheme.palette?.dark.foregroundColor ?? .white)
             // The window server leaves SwiftUI content that ignores hit tests
             // out of its own hit test unless it is fully opaque. The backdrop
             // ignores them (allowsHitTesting(false) in NotchSurfaceBackground),
@@ -59,7 +60,7 @@ struct NotchView: View {
             .environment(\.colorScheme, .dark)
             .environment(\.notchPresentation, true)
             .environment(\.notchGlassSurface, usesGlassSurface)
-            .tint(.white)
+            .tint(beaconTheme.palette?.dark.accentColor ?? .white)
             .accessibilityIdentifier("notch.surface")
     }
 

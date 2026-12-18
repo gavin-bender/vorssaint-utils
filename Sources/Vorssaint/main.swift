@@ -97,9 +97,12 @@ if AppInfo.isHostedByOmniWM {
         if commands.isEmpty {
             handle.readabilityHandler = nil
             DispatchQueue.main.async { NSApp.terminate(nil) }
-        } else if commands.contains(UInt8(ascii: "S")) {
-            // Multiple requests in the same read share one settings window.
-            DispatchQueue.main.async { (NSApp.delegate as? AppDelegate)?.openHostedSettings() }
+        } else {
+            DispatchQueue.main.async {
+                if BeaconTheme.shared.receive(commands) {
+                    (NSApp.delegate as? AppDelegate)?.openHostedSettings()
+                }
+            }
         }
     }
     let logger = Logger(subsystem: "dev.gavinbender.beacon.dev", category: "Host")

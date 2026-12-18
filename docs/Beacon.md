@@ -10,6 +10,8 @@ The display under the pointer when search opens stays selected for the session. 
 
 With local IPC enabled, OmniWM handles **File → New Window** and can move a newly created window back to the workspace where you pressed Shift–Enter. Without IPC, Beacon can still request a new window directly, but the app controls placement. Zed and VS Code also have command-line support. Safari, Chrome, Finder, Terminal and TextEdit can use macOS Automation, which may prompt on first use. Apps that are closed or have no supported new-window action open normally.
 
+When hosted, Beacon follows OmniWM’s active palette automatically, including live theme changes. Search and the Dynamic Island use its dark colors to keep the camera band black; **Vorssaint settings** uses the matching light or dark accent. Standalone Beacon keeps its original appearance.
+
 Clipboard capture and automatic snippet expansion start off. When bundled, Beacon starts with OmniWM Dev and uses its Accessibility grant. A standalone build needs its own grant for window and menu searches. Avoid running both at once.
 
 ## Dynamic Island

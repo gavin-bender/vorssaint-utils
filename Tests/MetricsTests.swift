@@ -113,6 +113,7 @@ struct MetricsTests {
                 RecorderExportRenderingTests.run(suite)
             }),
             ("command-bar", {
+                BeaconThemeTests.run(suite)
                 CommandBarFeatureTests.run(suite)
                 CommandBarSelectionTests.run(suite)
             }),

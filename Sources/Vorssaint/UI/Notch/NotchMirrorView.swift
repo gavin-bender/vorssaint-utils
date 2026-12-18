@@ -8,16 +8,17 @@ import SwiftUI
 struct NotchMirrorView: View {
     @ObservedObject var service: NotchService
     @ObservedObject var mirror: NotchMirrorModel
+    @ObservedObject private var beaconTheme = BeaconTheme.shared
 
     var body: some View {
         content
             .frame(width: mirror.size.width, height: mirror.size.height, alignment: .top)
-            .foregroundStyle(.white)
+            .foregroundStyle(beaconTheme.palette?.dark.foregroundColor ?? .white)
             .allowsHitTesting(false)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .environment(\.colorScheme, .dark)
             .environment(\.notchPresentation, true)
-            .tint(.white)
+            .tint(beaconTheme.palette?.dark.accentColor ?? .white)
             .accessibilityHidden(true)
     }
 

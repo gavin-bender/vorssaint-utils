@@ -53,6 +53,8 @@ struct SettingsView: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var router = SettingsRouter.shared
     @ObservedObject private var features = FeatureRuntime.shared
+    @ObservedObject private var beaconTheme = BeaconTheme.shared
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage(DefaultsKey.superKeySource) private var superKeySourceRaw =
         SuperKeySource.capsLock.rawValue
     @State private var searchQuery = ""
@@ -164,6 +166,8 @@ struct SettingsView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .accentColor(beaconTheme.palette?.scheme(colorScheme).accentColor)
+        .tint(beaconTheme.palette?.scheme(colorScheme).accentColor)
         .toolbar {
             // SwiftUI adds its sidebar button only to windows it creates, and
             // this one is AppKit's. Without it, a sidebar dragged shut could

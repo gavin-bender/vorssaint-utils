@@ -9,6 +9,7 @@ private struct CommandBarSurface: ViewModifier {
     let shownAs: CommandBarPresentation
     let islandLayout: CommandBarSpotlightLayout?
     let compact: Bool
+    let palette: BeaconPalette.Scheme?
     @ObservedObject var morph: CommandBarSpotlightMorph
     private var expansion: CGFloat { morph.expansion }
 
@@ -26,7 +27,7 @@ private struct CommandBarSurface: ViewModifier {
     @ViewBuilder private var spotlightBackdrop: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         if reduceTransparency {
-            shape.fill(islandLayout?.joinsCamera == true ? Color.black : Color(white: 0.075))
+            shape.fill(islandLayout?.joinsCamera == true ? .black : palette?.surfaceColor ?? Color(white: 0.075))
         } else {
             ZStack {
                 if #available(macOS 26, *) {
@@ -37,8 +38,9 @@ private struct CommandBarSurface: ViewModifier {
                     HUDBackdrop(cornerRadius: radius, contrast: .high)
                 }
                 let shade = 0.28 + 0.20 * Double(expansion)
-                shape.fill(Color.black.opacity(shade))
-                shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.18), .clear, .white.opacity(0.21)],
+                let rim = palette?.borderColor ?? .white
+                shape.fill((palette?.surfaceColor ?? .black).opacity(shade))
+                shape.strokeBorder(LinearGradient(colors: [rim.opacity(0.18), .clear, rim.opacity(0.21)],
                                                   startPoint: .topLeading, endPoint: .bottomTrailing),
                                    lineWidth: 0.75)
                 if let layout = islandLayout, layout.joinsCamera {
@@ -65,8 +67,11 @@ private struct CommandBarSurface: ViewModifier {
     @ViewBuilder private var backdrop: some View {
         switch shownAs {
         case .spotlight: spotlightBackdrop
-        case .window: HUDBackdrop(cornerRadius: 22, contrast: .high)
-        case .droplet: RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.black)
+        case .window:
+            HUDBackdrop(cornerRadius: 22, contrast: .high)
+                .overlay { (palette?.surfaceColor ?? .clear).opacity(0.7).allowsHitTesting(false) }
+        case .droplet:
+            RoundedRectangle(cornerRadius: 22, style: .continuous).fill(palette?.surfaceColor ?? .black)
         case .island: Color.clear
         }
     }
@@ -110,6 +115,7 @@ struct CommandBarView: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var uninstaller = AppUninstaller.shared
     @ObservedObject private var homebrew = HomebrewManager.shared
+    @ObservedObject private var beaconTheme = BeaconTheme.shared
     @Environment(\.colorScheme) private var colorScheme
     @FocusState private var searchFocused: Bool
     @State private var showHomebrewDetails = false
@@ -181,13 +187,17 @@ struct CommandBarView: View {
     }
 
     private var markTint: Color {
-        colorScheme == .light ? Color(white: 0.03) : .white
+        palette?.foregroundColor ?? (colorScheme == .light ? Color(white: 0.03) : .white)
     }
 
     private var text: CommandBarFeatureStrings { FeatureStrings.commandBar(l10n.language) }
 
     private var shownAs: CommandBarPresentation { presentation ?? service.presentation }
     private var spotlight: Bool { shownAs == .spotlight }
+    private var palette: BeaconPalette.Scheme? { beaconTheme.palette?.scheme(shownAs == .window ? colorScheme : .dark) }
+    private var selectionFill: Color {
+        palette?.accentColor.opacity(0.24) ?? (spotlight ? .white.opacity(0.15) : .accentColor.opacity(0.14))
+    }
     private var islandLayout: CommandBarSpotlightLayout? { spotlight ? service.spotlightLayout : nil }
     private var joinsCamera: Bool { islandLayout?.joinsCamera == true }
 
@@ -255,9 +265,13 @@ struct CommandBarView: View {
         }
         .padding(.top, islandLayout?.cameraInset ?? 0)
         .frame(width: panelWidth)
+        .foregroundStyle(palette?.foregroundColor ?? .primary)
+        .accentColor(palette?.accentColor)
+        .tint(palette?.accentColor ?? (shownAs == .island ? .white : nil))
         .environment(\.colorScheme, shownAs == .window ? colorScheme : .dark)
         .modifier(CommandBarSurface(shownAs: shownAs, islandLayout: islandLayout,
-                                    compact: spotlight && service.isCompactHome, morph: service.spotlightMorph))
+                                    compact: spotlight && service.isCompactHome, palette: palette,
+                                    morph: service.spotlightMorph))
         .onAppear {
             focusSearch()
             service.barDidAppear()
@@ -684,7 +698,7 @@ struct CommandBarView: View {
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isSelected ? (spotlight ? Color.white.opacity(0.15) : Color.accentColor.opacity(0.14)) : .clear)
+                    .fill(isSelected ? selectionFill : .clear)
             )
         }
         .buttonStyle(.plain)
@@ -749,10 +763,10 @@ struct CommandBarView: View {
         for (index, character) in title.enumerated() {
             var piece = AttributedString(String(character))
             if offsets.contains(index) {
-                piece.foregroundColor = spotlight ? .primary : Color.accentColor
+                piece.foregroundColor = palette?.accentColor ?? (spotlight ? .primary : .accentColor)
                 piece.font = .system(size: spotlight ? 15 : 13, weight: .bold)
             } else {
-                piece.foregroundColor = .primary
+                piece.foregroundColor = palette?.foregroundColor ?? .primary
             }
             result.append(piece)
         }
