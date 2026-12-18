@@ -18,6 +18,7 @@ struct NotchAgentsView: View {
     @AppStorage(DefaultsKey.notchAgentsCodex) private var codex = true
     @AppStorage(DefaultsKey.notchAgentsOpenCode) private var opencode = true
     @AppStorage(DefaultsKey.notchAgentsCopilot) private var copilot = true
+    @AppStorage(DefaultsKey.notchAgentsZed) private var zed = true
 
     private var text: NotchAgentStrings { FeatureStrings.notchAgents(l10n.language) }
     private var chosenPeriod: AgentPeriod { AgentPeriod(rawValue: period) ?? .today }
@@ -32,7 +33,8 @@ struct NotchAgentsView: View {
     /// Only agents that left something on this Mac, or whose accounts were
     /// added, get cards.
     private var providers: [AgentProvider] {
-        [claude ? AgentProvider.claude : nil, codex ? .codex : nil, opencode ? .opencode : nil, copilot ? .copilot : nil].compactMap { $0 }
+        [claude ? AgentProvider.claude : nil, codex ? .codex : nil, opencode ? .opencode : nil,
+         copilot ? .copilot : nil, zed ? .zed : nil].compactMap { $0 }
             .filter { usage.snapshot.seen.contains($0) || ($0 == .codex && !codexAccounts.isEmpty)
                 || ($0 == .claude && !usage.claudeProfile.isDefault) }
     }
@@ -286,6 +288,10 @@ private struct NotchAgentLimitsCard: View {
                                      symbol: provider.symbol, tint: provider.tint, provider: provider) {
                     HStack(spacing: 4) {
                         if let account {
+                            if let credits = limits?.credits {
+                                NotchAgentChip(text: AgentFormat.credits(credits, locale: locale, compact: true), tint: provider.tint)
+                                    .help(AgentFormat.credits(credits, locale: locale))
+                            }
                             if let plan = account.plan { NotchAgentChip(text: plan, tint: provider.tint) }
                             // A check waiting its turn shows as one under way.
                             if account.checking {
@@ -299,6 +305,10 @@ private struct NotchAgentLimitsCard: View {
                                 .accessibilityLabel(account.checkLabel)
                             }
                         } else {
+                            if let credits = limits?.credits {
+                                NotchAgentChip(text: AgentFormat.credits(credits, locale: locale, compact: true), tint: provider.tint)
+                                    .help(AgentFormat.credits(credits, locale: locale))
+                            }
                             if let plan = snapshot.plans[provider] { NotchAgentChip(text: plan.name, tint: provider.tint) }
                             if !snapshot.working(provider).isEmpty { NotchAgentPulse(tint: provider.tint, size: 5) }
                         }
@@ -323,7 +333,19 @@ private struct NotchAgentLimitsCard: View {
                             .lineLimit(1)
                     }
                 } else if windows.isEmpty {
-                    estimate
+                    if let credits = limits?.credits {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Credits")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.85))
+                            Text(AgentFormat.credits(credits, locale: locale))
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                            lastUsed
+                        }
+                    } else {
+                        estimate
+                    }
                 } else {
                     meters(windows)
                     if windows.count == 1 { caption }

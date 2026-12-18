@@ -65,6 +65,8 @@ struct AgentLogState: Equatable {
     var parentSession = ""
     /// OpenCode stores all sessions in one database, tracking per-session state.
     var openCodeSessions: [String: OpenCodeSessionState] = [:]
+    /// Zed stores all native threads in one database and ACP threads in sidebar_threads.
+    var zedSessions: [String: ZedSessionState] = [:]
     /// Claude's shell commands still waiting for their result, by tool call.
     /// They run on the Mac, so the turn goes on without the network.
     var runningCommands: Set<String> = []
@@ -88,6 +90,13 @@ struct OpenCodeSessionState: Equatable {
     var seenUserMessageIDs: Set<String> = []
     var completedAssistantMessageIDs: Set<String> = []
     var completedUserMessageIDs: Set<String> = []
+}
+
+/// Per-session turn and model tracking for Zed databases and ACP transcripts.
+struct ZedSessionState: Equatable {
+    var project = ""
+    var model = ""
+    var turnOpen = false
 }
 
 enum AgentLogParser {
@@ -229,6 +238,28 @@ enum AgentLogParser {
         if minutes <= 12 * 60 { return .session }
         if (6 * 1440...8 * 1440).contains(minutes) { return .weekly }
         return .other
+    }
+
+    /// Reads OpenAI/Codex usage credits from either snake_case session logs
+    /// (`has_credits`) or camelCase app-server responses (`hasCredits`).
+    static func codexCredits(_ limits: [String: Any], observed: Date) -> AgentCredits? {
+        guard let credits = limits["credits"] as? [String: Any] else { return nil }
+        let unlimited = (credits["unlimited"] as? Bool) ?? false
+        let hasCredits = (credits["has_credits"] as? Bool) ?? (credits["hasCredits"] as? Bool) ?? unlimited
+        let rawBalance = credits["balance"]
+        let balance: Double? = {
+            if let text = rawBalance as? String {
+                let parsed = Double(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                return parsed.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+            }
+            if let number = rawBalance as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+               number.doubleValue.isFinite {
+                return max(0, number.doubleValue)
+            }
+            return nil
+        }()
+        guard hasCredits || unlimited || (balance ?? 0) > 0 else { return nil }
+        return AgentCredits(hasCredits: hasCredits, unlimited: unlimited, balance: balance, observedAt: observed)
     }
 
     // MARK: Shared values

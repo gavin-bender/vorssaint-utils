@@ -166,7 +166,7 @@ extension FeatureStrings {
             cameraSummary: "A mirror to check yourself before a call.",
             downloadsSummary: "Downloads in progress and just finished.",
             scratchpadSummary: "Quick notes that save by themselves.",
-            agentsSummary: "Claude Code, Codex, OpenCode and GitHub Copilot usage, limits and costs.",
+            agentsSummary: "Claude Code, Codex, OpenCode, GitHub Copilot and Zed usage, limits and costs.",
             watchSummary: "Any part of a window, read live, with an alert when it changes."
         )
         case .ptBR: return NotchEditorStrings(

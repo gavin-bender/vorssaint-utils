@@ -6,7 +6,7 @@ import Foundation
 /// The coding agents whose session logs the island reads. Their names are
 /// product names and stay untranslated.
 enum AgentProvider: String, CaseIterable, Identifiable, Codable {
-    case claude, codex, opencode, copilot
+    case claude, codex, opencode, copilot, zed
 
     var id: String { rawValue }
 
@@ -16,6 +16,7 @@ enum AgentProvider: String, CaseIterable, Identifiable, Codable {
         case .codex: return "Codex"
         case .opencode: return "OpenCode"
         case .copilot: return "GitHub Copilot"
+        case .zed: return "Zed"
         }
     }
 
@@ -25,11 +26,16 @@ enum AgentProvider: String, CaseIterable, Identifiable, Codable {
         case .codex: return "chevron.left.forwardslash.chevron.right"
         case .opencode: return "terminal"
         case .copilot: return "infinity"
+        case .zed: return "bolt.horizontal"
         }
     }
 
     /// Whether the provider records a plan allowance in its local logs.
     var reportsLimits: Bool { self != .copilot }
+
+    /// Database-backed providers re-read their local stores on launch rather
+    /// than persisting cursors and records in the usage archive.
+    var persistsInArchive: Bool { self != .opencode && self != .zed }
 }
 
 /// Token counts in the shape both logs can be reduced to. `input` excludes
@@ -117,6 +123,15 @@ struct AgentLimitWindow: Equatable, Identifiable {
     var remainingFraction: Double { 1 - usedFraction }
 }
 
+/// Extra usage credits carried on an account (e.g. OpenAI/Codex credits).
+struct AgentCredits: Equatable {
+    let hasCredits: Bool
+    let unlimited: Bool
+    /// Remaining credit balance reported by the provider; nil when unlimited or omitted.
+    let balance: Double?
+    let observedAt: Date
+}
+
 struct AgentLimits: Equatable {
     enum Source: Equatable {
         /// Saved on this Mac by the Claude app, which checks them itself.
@@ -131,6 +146,7 @@ struct AgentLimits: Equatable {
     var windows: [AgentLimitWindow]
     let observedAt: Date
     let source: Source
+    var credits: AgentCredits? = nil
 }
 
 /// The subscription an account is on, when the agent's local files say.

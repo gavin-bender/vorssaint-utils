@@ -76,6 +76,11 @@ final class AgentUsageService: ObservableObject {
     /// Checks in a row that Claude Code did not answer, counted again from
     /// zero once the Mac is back online.
     private var claudeAccountUnreachable = 0
+    private let zedAccountQueue = DispatchQueue(label: "com.vorssaint.zed-limits", qos: .utility)
+    private var zedAccountRequest: AgentAntigravityServer.Request?
+    private var zedAccountAttempted = Date.distantPast
+    private var zedAccountFailure: AgentAntigravityServer.Failure?
+    private var zedAccountUnreachable = 0
     /// Whether the Mac has a network, as the reading queue last heard.
     private var online = true
     /// The AI page is on the island, which asks Claude Code more often.
@@ -107,6 +112,7 @@ final class AgentUsageService: ObservableObject {
     private var claudeAppModified: Date?
     private var claudeAppSamples: [AgentClaudeAppUsage.Sample] = []
     private var claudeAccountLimits: AgentLimits?
+    private var zedAccountLimits: AgentLimits?
     private var shippedPrices: AgentPriceList?
     private var previousLimits: [AgentProvider: AgentLimits] = [:]
     /// Warned windows, each waiting for its renewal.
@@ -147,6 +153,7 @@ final class AgentUsageService: ObservableObject {
         }
         syncPrices()
         refreshClaudeLimits()
+        refreshZedLimits()
     }
 
     /// Stops reading while the island is away, as with the display asleep or
@@ -160,6 +167,7 @@ final class AgentUsageService: ObservableObject {
         guard running, !paused else { return }
         paused = true
         cancelClaudeLimits()
+        cancelZedLimits()
         timer?.invalidate()
         timer = nil
         queue.async { [self] in
@@ -194,9 +202,13 @@ final class AgentUsageService: ObservableObject {
         guard running else { return }
         running = false
         cancelClaudeLimits()
+        cancelZedLimits()
         claudeAccountAttempted = .distantPast
         claudeAccountFailure = nil
         claudeAccountUnreachable = 0
+        zedAccountAttempted = .distantPast
+        zedAccountFailure = nil
+        zedAccountUnreachable = 0
         online = true
         paused = false
         session += 1
@@ -232,6 +244,7 @@ final class AgentUsageService: ObservableObject {
             claudeAppModified = nil
             claudeAppSamples = []
             claudeAccountLimits = nil
+            zedAccountLimits = nil
             savedMark = nil
             lastSave = .distantPast
         }
@@ -255,10 +268,12 @@ final class AgentUsageService: ObservableObject {
         if !preview { pageVisible = true }
         guard running else { return }
         refreshClaudeLimits(pageShows: true)
+        refreshZedLimits(pageShows: true)
         queue.async { [self] in
             guard readerSession >= 0 else { return }
             readClaudePlan()
             readClaudeApp(now: Date())
+            updateZedLimits(now: Date())
             checkLimits()
             publish()
         }
@@ -357,17 +372,17 @@ final class AgentUsageService: ObservableObject {
         // contents gave. Left out, the next launch reads it as rewritten.
         // Nothing from OpenCode's database is saved. Its open replies and
         // sessions live only in memory, so each launch reads it again.
-        let kept = cursors.values.filter { !$0.restarted && $0.provider != .opencode }
+        let kept = cursors.values.filter { !$0.restarted && $0.provider.persistsInArchive }
         let contents = AgentUsageArchive.Contents(providers: enabled, store: store.saved, cursors: kept.map(\.saved))
         if AgentUsageArchive.save(contents) { savedMark = mark }
     }
 
-    /// Changes whenever a log is read further, replaced or let go. OpenCode,
-    /// which is never saved, leaves it alone.
+    /// Changes whenever a log is read further, replaced or let go. Database
+    /// providers that are never saved leave it alone.
     private var progressMark: Int {
-        let records = store.records.reduce(0) { $1.provider == .opencode ? $0 : $0 + 1 }
+        let records = store.records.reduce(0) { $1.provider.persistsInArchive ? $0 + 1 : $0 }
         return cursors.values.reduce(records) { mark, cursor in
-            guard cursor.provider != .opencode else { return mark }
+            guard cursor.provider.persistsInArchive else { return mark }
             var hasher = Hasher()
             hasher.combine(cursor.path)
             hasher.combine(cursor.offset)
@@ -443,6 +458,11 @@ final class AgentUsageService: ObservableObject {
                 if read(path, provider: cursor.provider) { changed = true }
                 continue
             }
+            if cursor.provider == .zed {
+                if let modified = AgentZedReader.modified(path, cursor: cursor), modified <= cursor.modified { continue }
+                if read(path, provider: cursor.provider) { changed = true }
+                continue
+            }
             var info = stat()
             let exists = stat(path, &info) == 0
             guard !exists || UInt64(max(0, info.st_size)) != cursor.offset
@@ -513,8 +533,9 @@ final class AgentUsageService: ObservableObject {
             let entries = provider.reader.parse(line, state: &cursor.state, now: now)
             guard !entries.isEmpty else { return }
             changed = true
-            let isSubagent = provider == .opencode && !cursor.state.parentSession.isEmpty
-            let turnFile = provider == .opencode && !cursor.state.session.isEmpty ? "\(path)#\(cursor.state.session)" : path
+            let multiSession = provider == .opencode || provider == .zed
+            let isSubagent = multiSession && !cursor.state.parentSession.isEmpty
+            let turnFile = multiSession && !cursor.state.session.isEmpty ? "\(path)#\(cursor.state.session)" : path
             let tracksTurns = isSubagent ? false : cursor.tracksTurns
             let parent = isSubagent ? "\(path)#\(cursor.state.parentSession)"
                 : cursor.parent ?? cursor.codexParent(among: cursors)
@@ -579,6 +600,7 @@ final class AgentUsageService: ObservableObject {
         guard running else { return }
         syncPrices()
         refreshClaudeLimits()
+        refreshZedLimits()
         queue.async { [self] in
             guard readerSession >= 0 else { return }
             let now = Date()
@@ -603,6 +625,7 @@ final class AgentUsageService: ObservableObject {
             }
             readClaudePlan()
             readClaudeApp(now: now)
+            updateZedLimits(now: now)
             checkLimits()
             reportRenewals(now: now)
             if now.timeIntervalSince(lastSave) >= Self.saveInterval { saveProgress() }
@@ -869,7 +892,77 @@ final class AgentUsageService: ObservableObject {
     private func networkChanged(online: Bool) {
         guard online != self.online else { return }
         self.online = online
-        if online { claudeAccountUnreachable = 0 }
+        if online {
+            claudeAccountUnreachable = 0
+            zedAccountUnreachable = 0
+        }
+    }
+
+    // MARK: Antigravity / Gemini limits (via `agy usage --json`)
+
+    private func updateZedLimits(now: Date) {
+        guard enabled.contains(.zed) else {
+            store.clearLimits(.zed)
+            zedAccountLimits = nil
+            return
+        }
+        if let reading = AgentAntigravityServer.current(zedAccountLimits, now: now) {
+            store.setLimits(reading)
+        } else {
+            store.clearLimits(.zed)
+        }
+    }
+
+    func refreshZedLimits(now: Date = Date(), pageShows: Bool = false) {
+        guard zedLimitsDue(at: now, pageShows: pageShows) else { return }
+        zedAccountAttempted = now
+        let request = AgentAntigravityServer.Request()
+        zedAccountRequest = request
+        let session = self.session
+        let home = self.home
+        zedAccountQueue.async { [weak self] in
+            let result: Result<AgentLimits, AgentAntigravityServer.Failure>
+            if let executable = AgentAntigravityServer.executable(home: home, searchPath: ProcessInfo.processInfo.environment["PATH"]) {
+                let environment = AgentCodexServer.environment(for: executable, searchPath: nil)
+                result = request.run(executable, environment: environment)
+            } else {
+                result = .failure(.missing)
+            }
+            DispatchQueue.main.async {
+                guard let self, self.running, !self.paused, self.session == session,
+                      self.zedAccountRequest === request else { return }
+                self.zedAccountRequest = nil
+                switch result {
+                case .failure(let failure):
+                    self.zedAccountFailure = failure
+                    self.zedAccountUnreachable = failure == .unreachable ? self.zedAccountUnreachable + 1 : 0
+                case .success(let reading):
+                    self.zedAccountFailure = nil
+                    self.zedAccountUnreachable = 0
+                    self.queue.async {
+                        guard self.readerSession == session, self.enabled.contains(.zed) else { return }
+                        self.zedAccountLimits = reading
+                        self.updateZedLimits(now: Date())
+                        self.checkLimits()
+                        self.schedulePublish()
+                    }
+                }
+            }
+        }
+    }
+
+    private func cancelZedLimits() {
+        guard let request = zedAccountRequest else { return }
+        request.cancel()
+        zedAccountRequest = nil
+        zedAccountAttempted = .distantPast
+    }
+
+    private func zedLimitsDue(at now: Date, pageShows: Bool) -> Bool {
+        guard running, !paused, online, providers.contains(.zed), zedAccountRequest == nil,
+              NotchAgentSupport.limitsInUse(pageShown: pageVisible || pageShows) else { return false }
+        return now.timeIntervalSince(zedAccountAttempted) >= AgentAntigravityServer.interval(
+            after: zedAccountFailure, repeated: zedAccountUnreachable, pageVisible: pageVisible)
     }
 
     // MARK: Prices

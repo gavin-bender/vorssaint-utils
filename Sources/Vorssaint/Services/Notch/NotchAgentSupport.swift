@@ -95,6 +95,7 @@ enum NotchAgentSupport {
         case .codex: return DefaultsKey.notchAgentsCodex
         case .opencode: return DefaultsKey.notchAgentsOpenCode
         case .copilot: return DefaultsKey.notchAgentsCopilot
+        case .zed: return DefaultsKey.notchAgentsZed
         }
     }
 
@@ -355,6 +356,7 @@ enum NotchAgentSupport {
         guard let limits else { return false }
         let age = now.timeIntervalSince(limits.observedAt)
         if account { return age >= accountStaleness }
+        if provider == .zed { return age >= AgentAntigravityServer.backgroundFreshness * 2 }
         return provider == .claude && age >= AgentClaudeAppUsage.freshness
     }
 
@@ -373,6 +375,19 @@ enum AgentFormat {
         if magnitude >= 10_000 { return "$" + scaled(magnitude / 1000, locale: locale) + "K" }
         let digits = magnitude >= 100 ? 0 : 2
         return "$" + value.formatted(.number.precision(.fractionLength(digits)).grouping(.automatic).locale(locale))
+    }
+
+    static func credits(_ credits: AgentCredits, locale: Locale = .autoupdatingCurrent, compact: Bool = false) -> String {
+        if credits.unlimited { return "Unlimited" }
+        let value = max(0, credits.balance ?? 0)
+        if compact {
+            if value >= 1_000_000 { return scaled(value / 1_000_000, locale: locale) + "M cr" }
+            if value >= 1_000 { return scaled(value / 1_000, locale: locale) + "K cr" }
+            let digits = value >= 100 ? 0 : (value.truncatingRemainder(dividingBy: 1) == 0 ? 0 : 1)
+            return value.formatted(.number.precision(.fractionLength(digits)).locale(locale)) + " cr"
+        }
+        let digits = value >= 100 ? 0 : 2
+        return value.formatted(.number.precision(.fractionLength(0...digits)).grouping(.automatic).locale(locale)) + " credits"
     }
 
     static func tokens(_ value: Int, locale: Locale = .autoupdatingCurrent) -> String {

@@ -64,9 +64,13 @@ struct CodexReader: AgentHarnessReader {
         case "token_count":
             var entries: [AgentLogEntry] = []
             if let limits = payload["rate_limits"] as? [String: Any] {
-                if AgentLogParser.isMainBucket(limits), let windows = AgentLogParser.codexWindows(limits, observed: date), !windows.isEmpty {
-                    entries.append(.limits(AgentLimits(provider: .codex, windows: windows,
-                                                       observedAt: date, source: .sessionLog)))
+                if AgentLogParser.isMainBucket(limits) {
+                    let windows = AgentLogParser.codexWindows(limits, observed: date) ?? []
+                    let credits = AgentLogParser.codexCredits(limits, observed: date)
+                    if !windows.isEmpty || credits != nil {
+                        entries.append(.limits(AgentLimits(provider: .codex, windows: windows,
+                                                           observedAt: date, source: .sessionLog, credits: credits)))
+                    }
                 }
                 if let plan = limits["plan_type"] as? String, !plan.isEmpty {
                     entries.append(.plan(plan, observedAt: date))

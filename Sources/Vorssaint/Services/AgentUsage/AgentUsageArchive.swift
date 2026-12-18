@@ -24,7 +24,7 @@ enum AgentUsageArchive {
 
     private static let fileName = "agent-usage.bin"
     private static let magic: [UInt8] = Array("VAUA".utf8)
-    private static let format = 4
+    private static let format = 5
 
     /// The parser and the store change between versions; what one build
     /// read is not taken for what another would have.
@@ -302,6 +302,12 @@ enum AgentUsageArchive {
             case .claudeApp: count(1)
             case .account: count(2)
             }
+            optional(value.credits) { writer, credits in
+                writer.bool(credits.hasCredits)
+                writer.bool(credits.unlimited)
+                writer.optional(credits.balance) { $0.double($1) }
+                writer.date(credits.observedAt)
+            }
         }
 
         mutating func session(_ value: AgentLiveSession) {
@@ -468,7 +474,13 @@ enum AgentUsageArchive {
             case 2: source = .account
             default: throw Malformed()
             }
-            return AgentLimits(provider: provider, windows: windows, observedAt: observed, source: source)
+            let credits = try optional { reader in
+                AgentCredits(hasCredits: try reader.bool(),
+                             unlimited: try reader.bool(),
+                             balance: try reader.optional { try $0.double() },
+                             observedAt: try reader.date())
+            }
+            return AgentLimits(provider: provider, windows: windows, observedAt: observed, source: source, credits: credits)
         }
 
         mutating func session() throws -> AgentLiveSession {

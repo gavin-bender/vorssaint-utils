@@ -12,6 +12,7 @@ enum HarnessReaderContractTests {
         codexGolden(suite)
         openCodeGolden(suite)
         copilotGolden(suite)
+        zedGolden(suite)
     }
 
     private static func line(_ json: String) -> Data { Data(json.utf8) }
@@ -102,5 +103,24 @@ enum HarnessReaderContractTests {
         let checkpoint = line(#"{"id":"c","timestamp":1790088020,"type":"session.usage_checkpoint","data":{}}"#)
         suite.expect(reader.parse(checkpoint, state: &state, now: now).isEmpty,
                      "a Copilot usage checkpoint parses to nothing")
+    }
+
+    private static func zedGolden(_ suite: TestSuite) {
+        let now = Date(timeIntervalSince1970: 0)
+        var state = AgentLogState()
+        let reader = AgentProvider.zed.reader
+        let began = Date(timeIntervalSince1970: 1_790_088_000)
+        let ended = Date(timeIntervalSince1970: 1_790_088_020)
+        let user = line(#"{"kind":"antigravity","event":"user","session":"ag1","project":"OmniWM","created_at":1790088000}"#)
+        suite.expect(reader.parse(user, state: &state, now: now)
+                        == [.turnBegan(began), .turnContext(model: "", project: "OmniWM")],
+                     "an Antigravity prompt in Zed opens its turn with project context")
+        let reply = line(#"{"kind":"antigravity","event":"response","session":"ag1","project":"OmniWM","created_at":1790088020,"step_index":1,"model":"gemini-helium-high","status":"DONE","has_tool_calls":false,"tokens":{"input":100,"cache_read":50,"output":25}}"#)
+        let entries = reader.parse(reply, state: &state, now: now)
+        suite.expect(entries.count == 2 && entries.last == .turnEnded(ended, completed: true, duration: nil),
+                     "a final Antigravity response records usage and closes the turn")
+        let reset = line(#"{"type":"reset"}"#)
+        suite.expect(reader.parse(reset, state: &state, now: now) == [.reset(now)],
+                     "a Zed reset clears session state")
     }
 }

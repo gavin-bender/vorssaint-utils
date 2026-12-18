@@ -163,12 +163,13 @@ enum AgentCodexServer {
            AgentLogParser.isMainBucket(["limit_id": single["limitId"] as? String ?? ""]) {
             snapshot = single
         }
-        guard let snapshot,
-              let windows = AgentLogParser.codexWindows(snapshot, observed: observed,
-                                                        keys: ("usedPercent", "windowDurationMins", "resetsAt",
-                                                               "individualLimit", "remainingPercent")),
-              !windows.isEmpty else { return nil }
-        return AgentLimits(provider: .codex, windows: windows, observedAt: observed, source: .account)
+        guard let snapshot else { return nil }
+        let windows = AgentLogParser.codexWindows(snapshot, observed: observed,
+                                                  keys: ("usedPercent", "windowDurationMins", "resetsAt",
+                                                         "individualLimit", "remainingPercent")) ?? []
+        let credits = AgentLogParser.codexCredits(snapshot, observed: observed)
+        guard !windows.isEmpty || credits != nil else { return nil }
+        return AgentLimits(provider: .codex, windows: windows, observedAt: observed, source: .account, credits: credits)
     }
 
     static func outcome(_ result: [String: Any]) -> Outcome? {
