@@ -51,7 +51,7 @@ enum AgentAntigravityServer {
         }
     }
 
-    /// Parses `agy usage --json` output into `AgentLimits` for `.zed`.
+    /// Parses `agy usage --json` output into `AgentLimits` for `.antigravity`.
     static func limits(from data: Data, observed: Date) -> AgentLimits? {
         guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
         if let status = root["status"] as? String, status.uppercased() != "SUCCESS" { return nil }
@@ -91,7 +91,7 @@ enum AgentAntigravityServer {
                 let clampedRemaining = min(1, max(0, remaining))
                 let usedPercent = min(100, max(0, (1 - clampedRemaining) * 100))
                 windows.append(AgentLimitWindow(
-                    id: "zed.antigravity.\(id)",
+                    id: "antigravity.\(id)",
                     kind: kind,
                     minutes: minutes,
                     scope: scope,
@@ -106,7 +106,7 @@ enum AgentAntigravityServer {
             let right = $1.minutes ?? .max
             return left != right ? left < right : $0.id < $1.id
         }
-        return AgentLimits(provider: .zed, windows: windows, observedAt: observed, source: .account)
+        return AgentLimits(provider: .antigravity, windows: windows, observedAt: observed, source: .account)
     }
 
     /// Expires each window without inventing zero usage after a reset.

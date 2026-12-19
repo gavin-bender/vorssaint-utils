@@ -391,14 +391,16 @@ final class AgentUsageStore {
     var saved: Saved {
         var keys = [String](repeating: "", count: records.count)
         for (key, position) in index { keys[position] = key }
-        let kept = records.indices.filter { records[$0].provider.persistsInArchive }.map {
+        let kept = records.indices.filter {
+            records[$0].provider.persistsInArchive && !sources[$0].contains(where: AgentZedReader.isEphemeralSource)
+        }.map {
             Saved.Record(key: keys[$0], record: records[$0], billable: billables[$0], sources: sources[$0])
         }
         return Saved(records: kept,
                      limits: limits.values.sorted { $0.provider.rawValue < $1.provider.rawValue },
                      codexPlan: codexPlan, codexPlanObserved: codexPlanObserved,
-                     turns: turns.values.filter { $0.provider.persistsInArchive }.sorted { $0.id < $1.id },
-                     waiting: waiting.values.filter { $0.provider.persistsInArchive }.sorted { $0.id < $1.id })
+                     turns: turns.values.filter { $0.provider.persistsInArchive && !AgentZedReader.isEphemeralSource($0.id) }.sorted { $0.id < $1.id },
+                     waiting: waiting.values.filter { $0.provider.persistsInArchive && !AgentZedReader.isEphemeralSource($0.id) }.sorted { $0.id < $1.id })
     }
 
     convenience init(saved: Saved) {
@@ -477,7 +479,10 @@ struct AgentLogRoot: Equatable {
         let claude = claudeProfile.logURLs(home: home).map { AgentLogRoot(provider: .claude, url: canonical($0)) }
         return claude + [(AgentProvider.codex, ".codex/sessions"), (.codex, ".codex/archived_sessions"),
          (.opencode, ".local/share/opencode"), (.copilot, ".copilot/session-state"),
-         (.zed, AgentZedReader.threadsFolder), (.zed, AgentZedReader.dbFolder)].map { provider, path in
+         (.antigravity, ".gemini/antigravity-cli/brain"),
+         (.antigravity, ".gemini/antigravity-acp/brain"),
+         (.antigravity, ".gemini/antigravity/brain"),
+         (.antigravity, AgentZedReader.threadsFolder)].map { provider, path in
             AgentLogRoot(provider: provider, url: canonical(home.appending(path: path, directoryHint: .isDirectory)))
         }
     }
@@ -500,13 +505,14 @@ struct AgentLogRoot: Equatable {
         let prefix = url.path + "/"
         guard path.hasPrefix(prefix) else { return false }
         if provider == .opencode { return path == url.appending(path: AgentOpenCodeReader.database).path }
-        if provider == .zed {
+        if provider == .antigravity {
             if url.lastPathComponent == "threads" {
                 return path == url.appending(path: AgentZedReader.threadsDatabase).path
             }
-            if url.lastPathComponent == "db" {
+            if url.lastPathComponent == "brain" {
                 let parts = path.dropFirst(prefix.count).split(separator: "/", omittingEmptySubsequences: false)
-                return parts.count == 2 && parts[0].hasPrefix("0-") && parts[1] == AgentZedReader.sidebarDatabase
+                return parts.count == 4 && !parts[0].isEmpty && !parts[0].hasPrefix(".")
+                    && parts[1] == ".system_generated" && parts[2] == "logs" && parts[3] == "transcript.jsonl"
             }
             return false
         }
@@ -764,20 +770,17 @@ enum AgentLogReader {
                 }
                 continue
             }
-            if root.provider == .zed {
+            if root.provider == .antigravity {
                 if root.url.lastPathComponent == "threads" {
                     let path = root.url.appending(path: AgentZedReader.threadsDatabase).path
                     if let modified = AgentZedReader.fileModified(path), modified >= horizon {
                         found.append((path, root.provider, modified, false))
                     }
-                } else if root.url.lastPathComponent == "db" {
-                    let channels = (try? FileManager.default.contentsOfDirectory(
+                } else if root.url.lastPathComponent == "brain" {
+                    let sessions = (try? FileManager.default.contentsOfDirectory(
                         at: root.url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
-                    for channel in channels where channel.lastPathComponent.hasPrefix("0-") {
-                        let path = channel.appending(path: AgentZedReader.sidebarDatabase).path
-                        if let modified = AgentZedReader.fileModified(path), modified >= horizon {
-                            found.append((path, root.provider, modified, false))
-                        }
+                    for session in sessions {
+                        include(session.appending(path: ".system_generated/logs/transcript.jsonl"), from: root)
                     }
                 }
                 continue
@@ -814,7 +817,7 @@ enum AgentLogReader {
             AgentOpenCodeReader.readAppended(cursor, since: horizon, shouldContinue: shouldContinue, line: line)
             return
         }
-        if cursor.provider == .zed {
+        if cursor.provider == .antigravity {
             AgentZedReader.readAppended(cursor, since: horizon, shouldContinue: shouldContinue, line: line)
             return
         }

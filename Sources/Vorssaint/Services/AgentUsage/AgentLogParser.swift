@@ -67,6 +67,8 @@ struct AgentLogState: Equatable {
     var openCodeSessions: [String: OpenCodeSessionState] = [:]
     /// Zed stores all native threads in one database and ACP threads in sidebar_threads.
     var zedSessions: [String: ZedSessionState] = [:]
+    /// The underlying AI provider attributed to the last parsed Zed entry.
+    var zedEntryProvider: AgentProvider = .antigravity
     /// Claude's shell commands still waiting for their result, by tool call.
     /// They run on the Mac, so the turn goes on without the network.
     var runningCommands: Set<String> = []

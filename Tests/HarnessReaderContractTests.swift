@@ -108,7 +108,7 @@ enum HarnessReaderContractTests {
     private static func zedGolden(_ suite: TestSuite) {
         let now = Date(timeIntervalSince1970: 0)
         var state = AgentLogState()
-        let reader = AgentProvider.zed.reader
+        let reader = AgentProvider.antigravity.reader
         let began = Date(timeIntervalSince1970: 1_790_088_000)
         let ended = Date(timeIntervalSince1970: 1_790_088_020)
         let user = line(#"{"kind":"antigravity","event":"user","session":"ag1","project":"OmniWM","created_at":1790088000}"#)

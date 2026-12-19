@@ -20,27 +20,31 @@ enum ZedAgentTests {
         let home = tempDir("roots")
         defer { try? FileManager.default.removeItem(at: home) }
         let threadsDir = home.appending(path: AgentZedReader.threadsFolder, directoryHint: .isDirectory)
-        let stableDir = home.appending(path: AgentZedReader.dbFolder + "/0-stable", directoryHint: .isDirectory)
+        let brainLogsDir = home.appending(path: ".gemini/antigravity-cli/brain/ag-session/.system_generated/logs", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: threadsDir, withIntermediateDirectories: true)
-        try? FileManager.default.createDirectory(at: stableDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: brainLogsDir, withIntermediateDirectories: true)
 
         let threadsDB = AgentLogRoot.canonical(threadsDir).appending(path: AgentZedReader.threadsDatabase)
-        let sidebarDB = AgentLogRoot.canonical(stableDir).appending(path: AgentZedReader.sidebarDatabase)
+        let transcript = AgentLogRoot.canonical(brainLogsDir).appending(path: "transcript.jsonl")
         FileManager.default.createFile(atPath: threadsDB.path, contents: Data())
-        FileManager.default.createFile(atPath: sidebarDB.path, contents: Data())
+        FileManager.default.createFile(atPath: transcript.path, contents: Data())
 
-        let zedRoots = AgentLogRoot.all(home: home).filter { $0.provider == .zed }
-        suite.expect(zedRoots.count == 2 && zedRoots.allSatisfy(\.exists),
-                     "Zed registers both its threads and sidebar db folders as roots")
+        let roots = AgentLogRoot.all(home: home).filter { $0.provider == .antigravity }
+        suite.expect(roots.count == 4 && roots.filter(\.exists).count == 2,
+                     "Antigravity registers its three brain roots and Zed's threads folder")
 
-        let found = AgentLogReader.discover(zedRoots, since: Date().addingTimeInterval(-3600)).map(\.path)
-        suite.expect(found.contains(threadsDB.path) && found.contains(sidebarDB.path),
-                     "Zed discovery finds threads.db and db/0-*/db.sqlite")
+        let found = AgentLogReader.discover(roots, since: Date().addingTimeInterval(-3600)).map(\.path)
+        suite.expect(found.contains(threadsDB.path) && found.contains(transcript.path),
+                     "discovery finds threads.db and Antigravity brain transcripts")
         suite.expect(AgentLogReader.isLog(threadsDB.path)
                         && AgentLogReader.isLog(threadsDB.path + "-wal")
-                        && AgentLogReader.isLog(sidebarDB.path)
-                        && AgentLogReader.isLog(sidebarDB.path + "-wal"),
-                     "AgentLogReader recognizes Zed database and WAL paths")
+                        && AgentLogReader.isLog(transcript.path),
+                     "AgentLogReader recognizes Zed database, WAL and transcript paths")
+        suite.expect(AgentZedReader.provider(modelProvider: "openai-subscribed", model: "gpt-6.2-sol") == .codex
+                        && AgentZedReader.provider(modelProvider: "anthropic", model: "claude-sonnet-4-6") == .claude
+                        && AgentZedReader.provider(modelProvider: "google", model: "gemini-2.5-pro") == .antigravity
+                        && AgentZedReader.provider(modelProvider: "zed.dev", model: "gemini-helium-high") == .antigravity,
+                     "Zed native threads attribute to their real AI provider")
     }
 
     private static func nativeThreadsAndDeltas(_ suite: TestSuite) {
@@ -93,7 +97,7 @@ enum ZedAgentTests {
             ("thread-sub", t1, t1, "thread-root", "/Users/me/Code/OmniWM", "json", subData),
         ])
 
-        let cursor = AgentLogCursor(path: dbPath, provider: .zed)
+        let cursor = AgentLogCursor(path: dbPath, provider: .antigravity)
         let store = AgentUsageStore()
         var seenEntries: [AgentLogEntry] = []
 
@@ -104,7 +108,7 @@ enum ZedAgentTests {
                 let isSubagent = !cursor.state.parentSession.isEmpty
                 let turnFile = "\(dbPath)#\(cursor.state.session)"
                 let parent = isSubagent ? "\(dbPath)#\(cursor.state.parentSession)" : nil
-                store.apply(entries, file: turnFile, provider: .zed, tracksTurns: !isSubagent,
+                store.apply(entries, file: turnFile, provider: cursor.state.zedEntryProvider, tracksTurns: !isSubagent,
                             parent: parent, modified: cursor.modified, now: now)
             }
         }
@@ -113,12 +117,16 @@ enum ZedAgentTests {
         suite.expect(store.records.count == 2,
                      "first read records both root and subagent Zed threads (zstd=\(useZstd))")
         let rootRecord = store.records.first { $0.session == "thread-root" }
-        suite.expect(rootRecord?.model == "gpt-6.2-sol"
+        suite.expect(rootRecord?.provider == .codex
+                        && rootRecord?.model == "gpt-6.2-sol"
                         && rootRecord?.project == "OmniWM"
                         && rootRecord?.tokens == AgentTokens(input: 1000, cacheWrite: 0, cacheRead: 5000, output: 200, reasoning: 0),
-                     "Zed native thread preserves model, first folder project name and cumulative tokens")
-        suite.expect(store.turns.count == 1 && store.turns.values.first?.id == "\(dbPath)#thread-root",
-                     "only the root Zed thread opens a live turn; subagent does not")
+                     "OpenAI Zed native thread attributes to Codex with model, project and cumulative tokens")
+        suite.expect(store.turns.count == 1 && store.turns.values.first?.id == "\(dbPath)#thread-root"
+                        && store.turns.values.first?.provider == .codex,
+                     "only the root Zed thread opens a live turn, attributed to Codex")
+        suite.expect(store.saved.records.isEmpty && store.saved.turns.isEmpty,
+                     "ephemeral threads.db records attributed to Codex still stay out of the archive")
 
         // Re-reading unchanged database emits nothing new.
         let beforeCount = store.records.count
@@ -197,13 +205,13 @@ enum ZedAgentTests {
         ].joined(separator: "\n") + "\n"
         try! Data(oldContent.utf8).write(to: oldTranscript)
 
-        let cursor = AgentLogCursor(path: sidebarPath, provider: .zed)
+        let cursor = AgentLogCursor(path: sidebarPath, provider: .antigravity)
         let store = AgentUsageStore()
         func readPass() {
             AgentZedReader.readAppended(cursor, since: now.addingTimeInterval(-3600), home: home) { line in
                 let entries = ZedReader().parse(line, state: &cursor.state, now: now)
                 let turnFile = "\(sidebarPath)#\(cursor.state.session)"
-                store.apply(entries, file: turnFile, provider: .zed, tracksTurns: true,
+                store.apply(entries, file: turnFile, provider: .antigravity, tracksTurns: true,
                             parent: nil, modified: cursor.modified, now: now)
             }
         }
@@ -242,16 +250,16 @@ enum ZedAgentTests {
     private static func archiveExcludesZed(_ suite: TestSuite) {
         let store = AgentUsageStore()
         let now = Date()
-        let zedRecord = AgentUsageRecord(provider: .zed, date: now, model: "gpt-6.2-sol", project: "OmniWM",
+        let zedRecord = AgentUsageRecord(provider: .antigravity, date: now, model: "gemini-helium-high", project: "OmniWM",
                                          session: "s1", tokens: AgentTokens(input: 100, output: 50), cost: nil, savings: 0)
         store.apply([.turnBegan(now), .usage(key: "zed:t1", record: zedRecord, billable: AgentBillable(tokens: zedRecord.tokens))],
-                    file: "/tmp/threads.db#s1", provider: .zed, tracksTurns: true, modified: now, now: now)
+                    file: "/tmp/transcript.jsonl#s1", provider: .antigravity, tracksTurns: true, modified: now, now: now)
         suite.expect(store.records.count == 1 && store.turns.count == 1,
-                     "Zed usage and turns are tracked in memory")
+                     "Antigravity usage and turns are tracked in memory")
         suite.expect(store.saved.records.isEmpty && store.saved.turns.isEmpty && store.saved.waiting.isEmpty,
-                     "Zed records and turns stay out of the persisted archive")
-        suite.expect(!AgentProvider.zed.persistsInArchive && AgentProvider.zed.reportsLimits,
-                     "Zed opts out of archive persistence while enabling Antigravity limit cards")
+                     "Antigravity records and turns stay out of the persisted archive")
+        suite.expect(!AgentProvider.antigravity.persistsInArchive && AgentProvider.antigravity.reportsLimits,
+                     "Antigravity opts out of archive persistence while enabling limit cards")
     }
 
     private static func antigravityLimitsParsing(_ suite: TestSuite) {
@@ -280,15 +288,15 @@ enum ZedAgentTests {
         }
         """#.utf8)
         let parsed = AgentAntigravityServer.limits(from: singleGroup, observed: now)
-        suite.expect(parsed?.provider == .zed && parsed?.source == .account && parsed?.windows.count == 2,
+        suite.expect(parsed?.provider == .antigravity && parsed?.source == .account && parsed?.windows.count == 2,
                      "Antigravity usage JSON parses active 5h and weekly buckets and skips expired ones")
-        suite.expect(parsed?.windows.first?.id == "zed.antigravity.gemini-5h"
+        suite.expect(parsed?.windows.first?.id == "antigravity.gemini-5h"
                         && parsed?.windows.first?.kind == .session
                         && parsed?.windows.first?.minutes == 300
                         && parsed?.windows.first?.scope == nil
                         && abs((parsed?.windows.first?.usedPercent ?? 0) - 49.0) < 0.01,
                      "5h bucket sorts first as session window with no redundant scope and usedPercent = 1 - remaining")
-        suite.expect(parsed?.windows.last?.id == "zed.antigravity.gemini-weekly"
+        suite.expect(parsed?.windows.last?.id == "antigravity.gemini-weekly"
                         && parsed?.windows.last?.kind == .weekly
                         && parsed?.windows.last?.minutes == 10_080
                         && abs((parsed?.windows.last?.usedPercent ?? 0) - 12.5) < 0.01,

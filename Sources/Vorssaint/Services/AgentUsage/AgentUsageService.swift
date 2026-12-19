@@ -184,7 +184,7 @@ final class AgentUsageService: ObservableObject {
         startTimer()
         queue.async { [self] in
             guard readerSession >= 0 else { return }
-            watch(AgentLogRoot.all(home: home, claudeProfile: readerClaudeProfile).filter { enabled.contains($0.provider) })
+            watch(AgentLogRoot.all(home: home, claudeProfile: readerClaudeProfile).filter { AgentZedReader.readsRoot($0, enabled: enabled) })
             filesChanged([], rescan: true)
             startPolling()
             // Time went by meanwhile: a window or the day may have moved on.
@@ -313,7 +313,7 @@ final class AgentUsageService: ObservableObject {
             loadPrices()
             // Keep the loading state until all initial history has been read.
             let horizon = Date().addingTimeInterval(-Self.horizon)
-            let roots = AgentLogRoot.all(home: home, claudeProfile: claudeProfile).filter { providers.contains($0.provider) }
+            let roots = AgentLogRoot.all(home: home, claudeProfile: claudeProfile).filter { AgentZedReader.readsRoot($0, enabled: providers) }
             let files = AgentLogReader.discover(roots, since: horizon)
             // Resumes where the last launch stopped, among the logs there now.
             if let saved = AgentUsageArchive.load(), saved.providers == providers {
@@ -458,7 +458,7 @@ final class AgentUsageService: ObservableObject {
                 if read(path, provider: cursor.provider) { changed = true }
                 continue
             }
-            if cursor.provider == .zed {
+            if cursor.provider == .antigravity {
                 if let modified = AgentZedReader.modified(path, cursor: cursor), modified <= cursor.modified { continue }
                 if read(path, provider: cursor.provider) { changed = true }
                 continue
@@ -533,13 +533,16 @@ final class AgentUsageService: ObservableObject {
             let entries = provider.reader.parse(line, state: &cursor.state, now: now)
             guard !entries.isEmpty else { return }
             changed = true
-            let multiSession = provider == .opencode || provider == .zed
+            let multiSession = provider == .opencode || provider == .antigravity
+            let entryProvider = provider == .antigravity ? cursor.state.zedEntryProvider : provider
+            let isReset = entries.contains { if case .reset = $0 { return true }; return false }
+            guard provider != .antigravity || isReset || enabled.contains(entryProvider) else { return }
             let isSubagent = multiSession && !cursor.state.parentSession.isEmpty
             let turnFile = multiSession && !cursor.state.session.isEmpty ? "\(path)#\(cursor.state.session)" : path
             let tracksTurns = isSubagent ? false : cursor.tracksTurns
             let parent = isSubagent ? "\(path)#\(cursor.state.parentSession)"
                 : cursor.parent ?? cursor.codexParent(among: cursors)
-            let finished = store.apply(entries, file: turnFile, provider: provider, tracksTurns: tracksTurns,
+            let finished = store.apply(entries, file: turnFile, provider: entryProvider, tracksTurns: tracksTurns,
                                        parent: parent, modified: cursor.modified, now: now)
             finished.forEach(report)
         }
@@ -614,7 +617,7 @@ final class AgentUsageService: ObservableObject {
             // A folder that appears later, like a first Codex session, is
             // picked up without a restart.
             if now.timeIntervalSince(lastRootCheck) > 300 {
-                let roots = AgentLogRoot.all(home: home, claudeProfile: readerClaudeProfile).filter { enabled.contains($0.provider) }
+                let roots = AgentLogRoot.all(home: home, claudeProfile: readerClaudeProfile).filter { AgentZedReader.readsRoot($0, enabled: enabled) }
                 if roots.filter(\.exists) != watchedRoots {
                     for file in AgentLogReader.discover(roots, since: now.addingTimeInterval(-Self.horizon)) {
                         if read(file.path, provider: file.provider) { changed = true }
@@ -901,15 +904,15 @@ final class AgentUsageService: ObservableObject {
     // MARK: Antigravity / Gemini limits (via `agy usage --json`)
 
     private func updateZedLimits(now: Date) {
-        guard enabled.contains(.zed) else {
-            store.clearLimits(.zed)
+        guard enabled.contains(.antigravity) else {
+            store.clearLimits(.antigravity)
             zedAccountLimits = nil
             return
         }
         if let reading = AgentAntigravityServer.current(zedAccountLimits, now: now) {
             store.setLimits(reading)
         } else {
-            store.clearLimits(.zed)
+            store.clearLimits(.antigravity)
         }
     }
 
@@ -940,7 +943,7 @@ final class AgentUsageService: ObservableObject {
                     self.zedAccountFailure = nil
                     self.zedAccountUnreachable = 0
                     self.queue.async {
-                        guard self.readerSession == session, self.enabled.contains(.zed) else { return }
+                        guard self.readerSession == session, self.enabled.contains(.antigravity) else { return }
                         self.zedAccountLimits = reading
                         self.updateZedLimits(now: Date())
                         self.checkLimits()
@@ -959,7 +962,7 @@ final class AgentUsageService: ObservableObject {
     }
 
     private func zedLimitsDue(at now: Date, pageShows: Bool) -> Bool {
-        guard running, !paused, online, providers.contains(.zed), zedAccountRequest == nil,
+        guard running, !paused, online, providers.contains(.antigravity), zedAccountRequest == nil,
               NotchAgentSupport.limitsInUse(pageShown: pageVisible || pageShows) else { return false }
         return now.timeIntervalSince(zedAccountAttempted) >= AgentAntigravityServer.interval(
             after: zedAccountFailure, repeated: zedAccountUnreachable, pageVisible: pageVisible)

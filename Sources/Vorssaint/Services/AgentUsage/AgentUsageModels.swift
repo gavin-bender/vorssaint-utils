@@ -6,7 +6,7 @@ import Foundation
 /// The coding agents whose session logs the island reads. Their names are
 /// product names and stay untranslated.
 enum AgentProvider: String, CaseIterable, Identifiable, Codable {
-    case claude, codex, opencode, copilot, zed
+    case claude, codex, opencode, copilot, antigravity
 
     var id: String { rawValue }
 
@@ -16,7 +16,7 @@ enum AgentProvider: String, CaseIterable, Identifiable, Codable {
         case .codex: return "Codex"
         case .opencode: return "OpenCode"
         case .copilot: return "GitHub Copilot"
-        case .zed: return "Zed"
+        case .antigravity: return "Antigravity"
         }
     }
 
@@ -26,7 +26,7 @@ enum AgentProvider: String, CaseIterable, Identifiable, Codable {
         case .codex: return "chevron.left.forwardslash.chevron.right"
         case .opencode: return "terminal"
         case .copilot: return "infinity"
-        case .zed: return "bolt.horizontal"
+        case .antigravity: return "atom"
         }
     }
 
@@ -35,7 +35,7 @@ enum AgentProvider: String, CaseIterable, Identifiable, Codable {
 
     /// Database-backed providers re-read their local stores on launch rather
     /// than persisting cursors and records in the usage archive.
-    var persistsInArchive: Bool { self != .opencode && self != .zed }
+    var persistsInArchive: Bool { self != .opencode && self != .antigravity }
 }
 
 /// Token counts in the shape both logs can be reduced to. `input` excludes

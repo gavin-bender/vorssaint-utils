@@ -33,26 +33,82 @@ struct AgentZedProgress {
     var sidebarModified: [String: Date] = [:]
 }
 
-/// Reads Zed's native agent threads (`~/Library/Application Support/Zed/threads/threads.db`)
-/// and Zed's external ACP agent sessions indexed in `db/0-*/db.sqlite` (`sidebar_threads`).
+/// Reads Zed's native agent threads (`~/Library/Application Support/Zed/threads/threads.db`),
+/// Zed's sidebar metadata (`db/0-*/db.sqlite`), and Antigravity `transcript.jsonl` logs
+/// under `~/.gemini/{antigravity-cli,antigravity-acp,antigravity}/brain/`.
+///
+/// Zed is a host rather than an AI provider: native `threads.db` rows are attributed to
+/// the underlying provider (`openai*`/`gpt-*` -> `.codex`, `anthropic*`/`claude-*` -> `.claude`,
+/// `google*`/`gemini*` -> `.antigravity`), while Antigravity transcripts always belong to
+/// `.antigravity`.
 ///
 /// External agents that already keep native session logs read by other providers
 /// (`codex-acp`, `claude-acp`, `claude-code-acp`, `opencode`, `copilot`) are not
-/// counted again here. Antigravity threads (`antigravity-acp`) are read from their
-/// local `transcript.jsonl` files under `~/.gemini/{antigravity-cli,antigravity-acp,antigravity}/brain/`.
-///
-/// Prompts, replies, thinking text and tool output are never retained.
+/// counted again here. Prompts, replies, thinking text and tool output are never retained.
 enum AgentZedReader {
     static let threadsFolder = "Library/Application Support/Zed/threads"
     static let dbFolder = "Library/Application Support/Zed/db"
     static let threadsDatabase = "threads.db"
     static let sidebarDatabase = "db.sqlite"
 
-    private static let antigravityRoots = [
+    static let antigravityRoots = [
         ".gemini/antigravity-cli/brain",
         ".gemini/antigravity-acp/brain",
         ".gemini/antigravity/brain",
     ]
+
+    /// True when a record or turn came from Zed's `threads.db`, which is re-read
+    /// fresh on each launch rather than persisted in the usage archive.
+    static func isEphemeralSource(_ path: String) -> Bool {
+        let base = path.split(separator: "#", maxSplits: 1).first.map(String.init) ?? path
+        return base == threadsDatabase || base.hasSuffix("/" + threadsDatabase)
+    }
+
+    /// Zed's `threads.db` carries native threads for OpenAI, Anthropic and Google
+    /// models, so it is read whenever any of those providers is enabled.
+    static func readsRoot(_ root: AgentLogRoot, enabled: Set<AgentProvider>) -> Bool {
+        if root.provider == .antigravity && root.url.lastPathComponent == "threads" {
+            return enabled.contains(.antigravity) || enabled.contains(.codex) || enabled.contains(.claude)
+        }
+        return enabled.contains(root.provider)
+    }
+
+    /// Maps a Zed native thread's `(model.provider, model.model)` to the real AI provider.
+    static func provider(modelProvider: String, model: String) -> AgentProvider {
+        let mp = modelProvider.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let m = model.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if mp.contains("anthropic") || m.hasPrefix("claude-") || m.contains("/claude-") {
+            return .claude
+        }
+        if mp.contains("openai") || mp.contains("codex") || mp.contains("chatgpt")
+            || m.hasPrefix("gpt-") || m.hasPrefix("o1") || m.hasPrefix("o3") || m.hasPrefix("o4")
+            || m.contains("codex") {
+            return .codex
+        }
+        if mp.contains("google") || mp.contains("gemini") || mp.contains("antigravity")
+            || m.hasPrefix("gemini-") || m.contains("/gemini-") {
+            return .antigravity
+        }
+        if mp.contains("copilot") {
+            return .copilot
+        }
+        return .antigravity
+    }
+
+    static func isAntigravityTranscript(_ path: String) -> Bool {
+        path.hasSuffix("/.system_generated/logs/transcript.jsonl")
+    }
+
+    /// Extracts `<sessionID>` from `.../brain/<sessionID>/.system_generated/logs/transcript.jsonl`.
+    static func sessionID(fromTranscriptPath path: String) -> String? {
+        let suffix = "/.system_generated/logs/transcript.jsonl"
+        guard path.hasSuffix(suffix) else { return nil }
+        let trimmed = path.dropLast(suffix.count)
+        guard let slash = trimmed.lastIndex(of: "/") else { return nil }
+        let id = String(trimmed[trimmed.index(after: slash)...])
+        guard !id.isEmpty, !id.contains("..") else { return nil }
+        return id
+    }
 
     /// When a Zed database file or its write-ahead log last changed.
     static func fileModified(_ path: String) -> Date? {
@@ -100,8 +156,8 @@ enum AgentZedReader {
         return nil
     }
 
-    /// Reads new or changed rows from either Zed's `threads.db` or a `db/0-*/db.sqlite`
-    /// sidebar database (plus its linked `antigravity-acp` transcript files).
+    /// Reads new or changed rows from Zed's `threads.db`, a `db/0-*/db.sqlite`
+    /// sidebar database, or an Antigravity `transcript.jsonl` file.
     static func readAppended(_ cursor: AgentLogCursor, since horizon: Date = .distantPast,
                              home: URL = FileManager.default.homeDirectoryForCurrentUser,
                              decompress: (Data) -> Data? = AgentZedReader.decompressZstd,
@@ -113,7 +169,60 @@ enum AgentZedReader {
         } else if isSidebarDatabase(cursor.path) {
             readSidebarDatabase(cursor, since: horizon, home: home,
                                 shouldContinue: shouldContinue, line: line)
+        } else if isAntigravityTranscript(cursor.path),
+                  let sessionID = sessionID(fromTranscriptPath: cursor.path) {
+            var fileState = cursor.zed.acpFiles[cursor.path]
+                ?? AgentZedProgress.ACPFileState(sessionID: sessionID, project: "")
+            let project = projectName(forSession: sessionID, home: home)
+            if !project.isEmpty { fileState.project = project }
+            readAntigravityTranscript(path: cursor.path, state: &fileState, since: horizon,
+                                      shouldContinue: shouldContinue, line: line)
+            cursor.zed.acpFiles[cursor.path] = fileState
+            cursor.offset = fileState.offset
+            cursor.identity = fileState.identity
+            cursor.modified = fileState.modified
         }
+    }
+
+    private static let sidebarCacheLock = NSLock()
+    private static var sidebarCache: [String: (modified: Date, projects: [String: String])] = [:]
+
+    /// Looks up a session's project folder name from Zed's `sidebar_threads` when available.
+    static func projectName(forSession sessionID: String, home: URL) -> String {
+        let dbRoot = home.appending(path: dbFolder, directoryHint: .isDirectory)
+        guard let channels = try? FileManager.default.contentsOfDirectory(
+            at: dbRoot, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return "" }
+        for channel in channels where channel.lastPathComponent.hasPrefix("0-") {
+            let dbPath = channel.appending(path: sidebarDatabase).path
+            guard let mtime = fileModified(dbPath) else { continue }
+            let projects: [String: String] = sidebarCacheLock.withLock {
+                if let cached = sidebarCache[dbPath], cached.modified >= mtime {
+                    return cached.projects
+                }
+                var loaded: [String: String] = [:]
+                var db: OpaquePointer?
+                defer { sqlite3_close(db) }
+                if sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK {
+                    sqlite3_busy_timeout(db, 1000)
+                    if exists(db, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sidebar_threads'") {
+                        var stmt: OpaquePointer?
+                        let query = "SELECT session_id, folder_paths FROM sidebar_threads WHERE session_id IS NOT NULL AND session_id != ''"
+                        if sqlite3_prepare_v2(db, query, -1, &stmt, nil) == SQLITE_OK {
+                            defer { sqlite3_finalize(stmt) }
+                            while sqlite3_step(stmt) == SQLITE_ROW {
+                                guard let sid = text(stmt, 0), let folders = text(stmt, 1) else { continue }
+                                let first = firstLine(folders)
+                                if !first.isEmpty { loaded[sid] = AgentLogParser.projectName(first) }
+                            }
+                        }
+                    }
+                }
+                sidebarCache[dbPath] = (mtime, loaded)
+                return loaded
+            }
+            if let project = projects[sessionID], !project.isEmpty { return project }
+        }
+        return ""
     }
 
     // MARK: Native threads.db
@@ -216,6 +325,7 @@ enum AgentZedReader {
                                          folderPaths: String, dataType: String, dataLength: Int64),
                                    json: [String: Any], cursor: AgentLogCursor, line: (Data) -> Void) {
         let modelObj = json["model"] as? [String: Any]
+        let modelProvider = (modelObj?["provider"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let model = (modelObj?["model"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         var projectPath = firstLine(row.folderPaths)
         if projectPath.isEmpty,
@@ -275,6 +385,7 @@ enum AgentZedReader {
             "kind": "thread",
             "session": id,
             "parent_session_id": parentID,
+            "model_provider": modelProvider,
             "model": model,
             "project": project,
             "updated_at": row.updatedAt,

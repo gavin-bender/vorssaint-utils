@@ -95,7 +95,7 @@ enum NotchAgentSupport {
         case .codex: return DefaultsKey.notchAgentsCodex
         case .opencode: return DefaultsKey.notchAgentsOpenCode
         case .copilot: return DefaultsKey.notchAgentsCopilot
-        case .zed: return DefaultsKey.notchAgentsZed
+        case .antigravity: return DefaultsKey.notchAgentsAntigravity
         }
     }
 
@@ -356,7 +356,7 @@ enum NotchAgentSupport {
         guard let limits else { return false }
         let age = now.timeIntervalSince(limits.observedAt)
         if account { return age >= accountStaleness }
-        if provider == .zed { return age >= AgentAntigravityServer.backgroundFreshness * 2 }
+        if provider == .antigravity { return age >= AgentAntigravityServer.backgroundFreshness * 2 }
         return provider == .claude && age >= AgentClaudeAppUsage.freshness
     }
 

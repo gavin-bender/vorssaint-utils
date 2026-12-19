@@ -7,13 +7,14 @@ import Foundation
 /// Zed agent threads (`threads.db`) and external ACP agent sessions (such as
 /// `antigravity-acp`).
 struct ZedReader: AgentHarnessReader {
-    var provider: AgentProvider { .zed }
+    var provider: AgentProvider { .antigravity }
 
     func parse(_ line: Data, state: inout AgentLogState, now: Date) -> [AgentLogEntry] {
         guard let json = AgentLogParser.object(line) else { return [] }
         if json["type"] as? String == "reset" {
             state.session = ""
             state.parentSession = ""
+            state.zedEntryProvider = .antigravity
             state.zedSessions.removeAll()
             return [.reset(now)]
         }
@@ -33,9 +34,14 @@ struct ZedReader: AgentHarnessReader {
         let entries: [AgentLogEntry]
         switch kind {
         case "thread":
-            entries = parseNativeThread(json, session: nativeSession, parent: parent,
+            let modelProvider = json["model_provider"] as? String ?? ""
+            let model = json["model"] as? String ?? ""
+            let resolved = AgentZedReader.provider(modelProvider: modelProvider, model: model)
+            state.zedEntryProvider = resolved
+            entries = parseNativeThread(json, provider: resolved, session: nativeSession, parent: parent,
                                         sessionState: &sessionState, now: now)
         case "antigravity":
+            state.zedEntryProvider = .antigravity
             entries = parseAntigravity(json, session: nativeSession,
                                        sessionState: &sessionState, now: now)
         default:
@@ -47,7 +53,7 @@ struct ZedReader: AgentHarnessReader {
         return entries
     }
 
-    private func parseNativeThread(_ json: [String: Any], session: String, parent: String,
+    private func parseNativeThread(_ json: [String: Any], provider: AgentProvider, session: String, parent: String,
                                    sessionState: inout ZedSessionState, now: Date) -> [AgentLogEntry] {
         let model = AgentLogParser.native(json["model"] as? String ?? "")
         if !model.isEmpty { sessionState.model = model }
@@ -66,7 +72,7 @@ struct ZedReader: AgentHarnessReader {
             entries.append(.usage(
                 key: key,
                 record: AgentUsageRecord(
-                    provider: .zed,
+                    provider: provider,
                     date: updated,
                     model: model,
                     project: sessionState.project,
@@ -125,7 +131,7 @@ struct ZedReader: AgentHarnessReader {
                 entries.append(.usage(
                     key: key,
                     record: AgentUsageRecord(
-                        provider: .zed,
+                        provider: .antigravity,
                         date: date,
                         model: model,
                         project: sessionState.project,
