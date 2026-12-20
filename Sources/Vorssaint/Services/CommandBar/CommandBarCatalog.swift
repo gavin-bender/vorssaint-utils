@@ -346,6 +346,17 @@ enum CommandBarCatalog {
             Permissions.shared.accessibility ? nil : .needsPermission
         }
 
+        #if BEACON
+        entries.append(CommandBarEntry(
+            id: "action.chatGPTDot",
+            title: "AI Chat",
+            subtitle: bar.sourceActions,
+            keywords: "ask codex chatgpt dot openai assistant conversation",
+            icon: .symbol("sparkles"),
+            keepsBarOpen: true,
+            run: { _ in CommandBarService.shared.openChat() }))
+        #endif
+
         // Screen tools first: the beat lets the bar leave before capture.
         if AppFeature.screenshot.isAvailable {
             let screenshot = FeatureStrings.screenshot(language)

@@ -16,7 +16,7 @@ class AgentCLIConversation {
     private let process = Process()
     private let input = Pipe()
     private let output = Pipe()
-    private let deadline: DispatchTime
+    private var deadline: DispatchTime
     private let cancellation: BoundedProcessCancellation?
     private let arrived = DispatchSemaphore(value: 0)
     private let exited = DispatchSemaphore(value: 0)
@@ -84,6 +84,11 @@ class AgentCLIConversation {
     /// way out is on disk. False when it is still running at the timeout.
     @discardableResult func waitForExit(timeout: TimeInterval) -> Bool {
         exited.wait(timeout: .now() + timeout) == .success
+    }
+
+    /// Renew the I/O budget between requests on the owning work queue.
+    func renewDeadline(timeout: TimeInterval) {
+        deadline = .now() + timeout
     }
 
     func send(_ message: [String: Any]) -> Bool {

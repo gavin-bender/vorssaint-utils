@@ -192,29 +192,34 @@ enum AgentCodexServer {
 final class AgentCodexConversation: AgentCLIConversation {
     private var lastID = 0
     init?(_ executable: URL, environment: [String: String], timeout: TimeInterval,
-          cancellation: BoundedProcessCancellation? = nil) {
-        // Account metadata does not need plugins or marketplace updates.
-        super.init(executable, arguments: ["-c", "features.plugins=false", "app-server"],
+          cancellation: BoundedProcessCancellation? = nil, options: [String] = []) {
+        // Neither account metadata nor quick chat needs plugins or marketplace updates.
+        super.init(executable, arguments: ["-c", "features.plugins=false"] + options + ["app-server"],
                    environment: environment, timeout: timeout, cancellation: cancellation)
     }
 
     /// Introduces the app, as every conversation must begin.
-    func start() -> Result<Void, AgentCodexServer.Failure> {
+    func start(name: String = "vorssaint", title: String = "Vorssaint",
+               capabilities: [String: Any]? = nil) -> Result<Void, AgentCodexServer.Failure> {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
-        let client: [String: Any] = ["name": "vorssaint", "title": "Vorssaint", "version": version]
-        return ask("initialize", ["clientInfo": client, "capabilities": NSNull()])
+        let client: [String: Any] = ["name": name, "title": title, "version": version]
+        return ask("initialize", ["clientInfo": client, "capabilities": capabilities as Any? ?? NSNull()])
             .flatMap { _ -> Result<Void, AgentCodexServer.Failure> in
                 send(["method": "initialized"]) ? .success(()) : .failure(.unreachable)
             }
     }
 
-    func ask(_ method: String, _ params: [String: Any] = [:]) -> Result<[String: Any], AgentCodexServer.Failure> {
+    func ask(_ method: String, _ params: [String: Any] = [:],
+             onEvent: (([String: Any]) -> Void)? = nil) -> Result<[String: Any], AgentCodexServer.Failure> {
         lastID += 1
         let id = lastID
         guard send(["id": id, "method": method, "params": params]) else { return .failure(.unreachable) }
         while let message = next() {
-            // Notifications and the server's own requests are not the answer.
-            guard message["method"] == nil, (message["id"] as? NSNumber)?.intValue == id else { continue }
+            // The server may publish events before it acknowledges a request.
+            guard message["method"] == nil, (message["id"] as? NSNumber)?.intValue == id else {
+                onEvent?(message)
+                continue
+            }
             if let result = message["result"] as? [String: Any] { return .success(result) }
             return .failure(AgentCodexServer.failure(message["error"]))
         }

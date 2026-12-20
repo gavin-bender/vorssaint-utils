@@ -17,6 +17,9 @@ final class CommandBarService: ObservableObject {
     /// number of a command like "brilho"; confirm guards a destructive one.
     enum Mode: Equatable {
         case search
+        #if BEACON
+        case chat
+        #endif
         case argument(entryID: String)
         case confirm(entryID: String)
         /// The full leftover-files checklist for one app, in place of a
@@ -346,7 +349,20 @@ final class CommandBarService: ObservableObject {
         show(promptingFor: nil)
     }
 
-    private func show(promptingFor stableKey: String?) {
+    #if BEACON
+    func openChat() {
+        if isVisible {
+            guard mode == .search else { return }
+            mode = .chat
+            setCompactHome(false)
+            refreshPanelLayout()
+        } else {
+            show(promptingFor: nil, startingIn: .chat)
+        }
+    }
+    #endif
+
+    private func show(promptingFor stableKey: String?, startingIn initialMode: Mode = .search) {
         guard AppFeature.commandBar.isAvailable else { return }
         let panel = ensurePanel()
         // The window that shows the bar takes the keyboard before anything is
@@ -358,6 +374,7 @@ final class CommandBarService: ObservableObject {
             TextSnippetService.shared.setCommandBarVisible(true)
         }
         let id = beginPresentation()
+        mode = initialMode
         if let stableKey { deferredRowShortcut.schedule(stableKey, for: id) }
         reloadPreferenceCaches()
         query = ""
@@ -1534,7 +1551,7 @@ final class CommandBarService: ObservableObject {
             isShowingSuggestions = false
             // The panel is on screen for this turn already, so a compact bar
             // has to start collapsed rather than drop its footer a frame later.
-            setCompactHome(compactMode)
+            setCompactHome(compactMode && mode == .search)
             return
         }
         if let builtLanguage, builtLanguage != L10n.shared.language {
@@ -1620,6 +1637,10 @@ final class CommandBarService: ObservableObject {
                                                       query: query,
                                                       hasCategory: activeCategory != nil,
                                                       isPeeking: isPeekingHome))
+        #if BEACON
+        case .chat:
+            setCompactHome(false)
+        #endif
         case .argument, .confirm, .uninstallReview, .uninstallHomebrewConfirm, .actions, .naming,
              .capturingShortcut:
             setCompactHome(false)
@@ -2710,6 +2731,9 @@ final class CommandBarService: ObservableObject {
 
     func runSelected() {
         switch mode {
+        #if BEACON
+        case .chat: return // The chat composer owns Return.
+        #endif
         case .actions:
             runSelectedAction()
             return
@@ -2814,6 +2838,11 @@ final class CommandBarService: ObservableObject {
     /// plain search it closes the bar.
     func stepBack() {
         switch mode {
+        #if BEACON
+        case .chat:
+            mode = .search
+            refreshResults()
+        #endif
         case .actions:
             leaveActions()
         case .naming(let entryID):
@@ -3578,10 +3607,21 @@ final class CommandBarService: ObservableObject {
                     SettingsRouter.shared.page = .commandBar
                     appDelegate()?.openSettingsWindow()
                     return nil
+                #if BEACON
+                case "j" where navigationModifiers == [.command] && self.mode == .search:
+                    self.openChat()
+                    return nil
+                #endif
                 case "k":
+                    #if BEACON
+                    if self.mode == .chat { return event }
+                    #endif
                     self.openActions()
                     return nil
                 case "p":
+                    #if BEACON
+                    if self.mode == .chat { return event }
+                    #endif
                     if let entry = self.selectedEntry, !entry.isAnswer,
                        CommandBarPreferences.acceptsPin(rowID: entry.id) {
                         self.togglePin(entry)
@@ -3599,6 +3639,21 @@ final class CommandBarService: ObservableObject {
                     break
                 }
             }
+            #if BEACON
+            if self.mode == .chat {
+                switch Int(event.keyCode) {
+                case kVK_Escape:
+                    self.stepBack()
+                    return nil
+                case kVK_Return, kVK_ANSI_KeypadEnter:
+                    // Don’t submit on the held Return that opened chat from a result.
+                    return event.isARepeat ? nil : event
+                default:
+                    // The native composer and transcript own navigation and editing.
+                    return event
+                }
+            }
+            #endif
             // ⌘Return shows the selected row where it lives. Guarded by the
             // row's own rule, so a row with nowhere to go hands the keys back
             // and Return goes on meaning what it always did.

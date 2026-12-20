@@ -114,6 +114,8 @@ struct MetricsTests {
             }),
             ("command-bar", {
                 BeaconThemeTests.run(suite)
+                BeaconChatTurnTests.run(suite)
+                BeaconChatArchiveTests.run(suite)
                 CommandBarFeatureTests.run(suite)
                 CommandBarSelectionTests.run(suite)
             }),

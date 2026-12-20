@@ -205,10 +205,18 @@ struct CommandBarView: View {
         spotlight ? (service.spotlightLayout?.width ?? Self.width) : Self.width
     }
 
+    private var isChat: Bool {
+        #if BEACON
+        service.mode == .chat
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            searchBar
-            if let warning = service.uninstallWarning {
+            if !isChat { searchBar }
+            if !isChat, let warning = service.uninstallWarning {
                 Label(warning, systemImage: "exclamationmark.triangle")
                     .font(.callout)
                     .foregroundStyle(.orange)
@@ -217,6 +225,13 @@ struct CommandBarView: View {
                     .padding(.bottom, 12)
             }
             switch service.mode {
+            #if BEACON
+            case .chat:
+                let availableHeight = islandLayout.map { $0.frame(height: 432 + $0.cameraInset).height - $0.cameraInset } ?? 432
+                BeaconChatView(back: service.stepBack)
+                    .frame(height: max(1, availableHeight))
+                    .onAppear { service.barDidAppear() }
+            #endif
             case .search:
                 if showsCategoryChips {
                     Divider()
@@ -258,7 +273,7 @@ struct CommandBarView: View {
             }
             // A footer under a bare field reads as a second row of chrome on
             // something meant to be one strip.
-            if !service.isCompactHome {
+            if !isChat && !service.isCompactHome {
                 Divider()
                 footer
             }
@@ -270,7 +285,7 @@ struct CommandBarView: View {
         .tint(palette?.accentColor ?? (shownAs == .island ? .white : nil))
         .environment(\.colorScheme, shownAs == .window ? colorScheme : .dark)
         .modifier(CommandBarSurface(shownAs: shownAs, islandLayout: islandLayout,
-                                    compact: spotlight && service.isCompactHome, palette: palette,
+                                    compact: spotlight && !isChat && service.isCompactHome, palette: palette,
                                     morph: service.spotlightMorph))
         .onAppear {
             focusSearch()
@@ -292,7 +307,7 @@ struct CommandBarView: View {
     }
 
     private func focusSearch() {
-        DispatchQueue.main.async { if isShown { searchFocused = true } }
+        DispatchQueue.main.async { if isShown && !isChat { searchFocused = true } }
     }
 
     // MARK: - Field
