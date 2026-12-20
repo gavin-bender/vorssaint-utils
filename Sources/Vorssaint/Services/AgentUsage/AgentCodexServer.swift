@@ -192,9 +192,10 @@ enum AgentCodexServer {
 final class AgentCodexConversation: AgentCLIConversation {
     private var lastID = 0
     init?(_ executable: URL, environment: [String: String], timeout: TimeInterval,
-          cancellation: BoundedProcessCancellation? = nil, options: [String] = []) {
-        // Neither account metadata nor quick chat needs plugins or marketplace updates.
-        super.init(executable, arguments: ["-c", "features.plugins=false"] + options + ["app-server"],
+          cancellation: BoundedProcessCancellation? = nil, options: [String] = [], loadPlugins: Bool = false) {
+        // Only chat with connected tools opted in needs to load Codex's configured plugins.
+        let pluginOptions = loadPlugins ? [] : ["-c", "features.plugins=false"]
+        super.init(executable, arguments: pluginOptions + options + ["app-server"],
                    environment: environment, timeout: timeout, cancellation: cancellation)
     }
 

@@ -114,10 +114,11 @@ class AgentCLIConversation {
     }
 
     /// The next message, or nil once the server has ended or time is up.
-    func next() -> [String: Any]? {
+    func next(poll: (() -> Void)? = nil) -> [String: Any]? {
         while true {
             // A server that keeps talking still ends a cancellable one on time.
             if let cancellation, cancellation.isCancelled || DispatchTime.now() >= deadline { return nil }
+            poll?()
             let (line, ended): (Data?, Bool) = lock.withLock {
                 guard let newline = buffer.firstIndex(of: 0x0A) else { return (nil, closed) }
                 let line = buffer.subdata(in: buffer.startIndex..<newline)
@@ -129,9 +130,8 @@ class AgentCLIConversation {
                 continue
             }
             if ended { return nil }
-            if cancellation != nil {
-                // Looks at the cancellation every tenth of a second instead of
-                // waiting out the whole deadline.
+            if cancellation != nil || poll != nil {
+                // Check cancellation and interactive replies while waiting for the server.
                 _ = arrived.wait(timeout: min(deadline, .now() + 0.1))
             } else if arrived.wait(timeout: deadline) == .timedOut { return nil }
         }

@@ -265,7 +265,10 @@ if (( TEST )); then
     TEST_SOURCES=(
         Sources/Vorssaint/Core/BeaconTheme.swift
         Sources/Vorssaint/Services/CommandBar/BeaconChatTurn.swift
+        Sources/Vorssaint/Services/CommandBar/BeaconChatTools.swift
+        Sources/Vorssaint/Services/CommandBar/BeaconChatMath.swift
         Sources/Vorssaint/Services/CommandBar/BeaconChatArchive.swift
+        Sources/Vorssaint/Services/CommandBar/BeaconChatAttachment.swift
         Sources/Vorssaint/Services/Media/MediaSupport.swift
         Sources/Vorssaint/Core/QuitProtectionSupport.swift
         Sources/Vorssaint/Core/QuitProtectionStrings.swift
@@ -666,6 +669,7 @@ if (( BEACON )); then
     cp "build/$NOW_PLAYING_ADAPTER" "$STAGE/Contents/Frameworks/"
     codesign --force --sign - "$STAGE/Contents/Frameworks/$NOW_PLAYING_ADAPTER"
     cp LICENSE Resources/agent-prices.json Resources/now-playing.pl CHANGELOG.md "$STAGE/Contents/Resources/"
+    ditto Resources/BeaconMath "$STAGE/Contents/Resources/BeaconMath"
     for assets in Resources/*.lproj(N) Resources/Images Resources/Gifs; do
         if [[ -d "$assets" ]]; then ditto "$assets" "$STAGE/Contents/Resources/${assets:t}"; fi
     done

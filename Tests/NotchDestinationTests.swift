@@ -108,7 +108,7 @@ enum NotchDestinationContract {
         func commandBarDidClose() { commandBarClosings += 1 }
         var sectionQuery = ""
         var sectionRow = 0
-        var highlightedSection: NotchModule?
+        var highlightedSection: NotchSectionDestination?
         var peeking = false
         var pinned = false
         var openedByHover = false
@@ -557,7 +557,7 @@ enum NotchDestinationContract {
                    && service.showingSections == (destination == .explore),
                    "reopening shows the selected app panel or Explore destination")
             if destination == .explore {
-                suite.expect(service.highlightedSection == .files && service.sectionQuery.isEmpty,
+                suite.expect(service.highlightedSection == .module(.files) && service.sectionQuery.isEmpty,
                        "reopening Explore highlights its current page for keyboard navigation")
             }
             suite.expect(MenuPanelFocus.shared.normalRequests - focusRequests == (destination == .appPanel ? 1 : 0),

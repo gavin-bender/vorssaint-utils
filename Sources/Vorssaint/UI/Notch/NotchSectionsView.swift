@@ -16,7 +16,7 @@ struct NotchSectionsView: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var text: NotchStrings { FeatureStrings.notch(l10n.language) }
-    private var sections: [NotchModule] { service.filteredSections }
+    private var sections: [NotchSectionDestination] { service.filteredSections }
     private static let pitch = NotchLayout.sectionTileHeight + NotchLayout.sectionSpacing
 
     var body: some View {
@@ -98,25 +98,47 @@ struct NotchSectionsView: View {
         }
     }
 
-    private func tile(_ module: NotchModule, visible: Bool) -> some View {
-        let highlighted = service.highlightedSection == module
-        let current = service.selected == module
+    private func tile(_ destination: NotchSectionDestination, visible: Bool) -> some View {
+        let title: String
+        let symbol: String
+        let shortcut: String?
+        let identifier: String
+        let iconTint: Color
+        switch destination {
+        case .module(let module):
+            title = module.title(l10n.language)
+            symbol = module.symbol
+            shortcut = "⌥⌘" + module.shortcutKey.uppercased()
+            identifier = "notch.module.\(module.rawValue)"
+            iconTint = tint(for: module)
+        case .chat:
+            title = "AI Chat"
+            symbol = "sparkles"
+            shortcut = nil
+            identifier = "notch.section.chat"
+            iconTint = .white.opacity(0.85)
+        }
+        let status = destination == .chat ? chatStatus : nil
+        let highlighted = service.highlightedSection == destination
+        let current = destination == .module(service.selected)
         let shape = RoundedRectangle(cornerRadius: widget == nil ? 16 : 12, style: .continuous)
-        return Button { service.select(module) } label: {
+        return Button { service.chooseSection(destination) } label: {
             VStack(spacing: 6) {
-                Image(systemName: module.symbol)
+                Image(systemName: symbol)
                     .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(widget.map { current || highlighted ? $0.accent : $0.foreground } ?? tint(for: module))
+                    .foregroundStyle(widget.map { current || highlighted ? $0.accent : $0.foreground } ?? iconTint)
                     .frame(width: 25, height: 25)
-                Text(module.title(l10n.language))
+                Text(title)
                     .font(.system(size: 11, weight: .medium))
                     .lineLimit(2)
                     .minimumScaleFactor(0.85)
                     .multilineTextAlignment(.center)
                     .frame(height: 27)
-                Text("⌥⌘" + module.shortcutKey.uppercased())
+                Text(status?.title ?? shortcut ?? " ")
                     .font(.system(size: 10, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .foregroundStyle(status?.tint ?? .white.opacity(0.6))
             }
             .padding(.horizontal, 6)
             .frame(maxWidth: .infinity)
@@ -137,12 +159,27 @@ struct NotchSectionsView: View {
             .contentShape(shape)
         }
         .buttonStyle(NotchButtonStyle(cornerRadius: 16, lifts: false))
-        .accessibilityLabel(module.title(l10n.language))
+        .accessibilityLabel(title)
+        .accessibilityValue(status?.title ?? "")
         .accessibilityAddTraits(current ? .isSelected : [])
-        .accessibilityIdentifier("notch.module.\(module.rawValue)")
+        .accessibilityIdentifier(identifier)
         // A stepped-away row sits under the header, clipped; it keeps no
         // tooltip there.
-        .help(visible ? module.title(l10n.language) + "  ⌥⌘" + module.shortcutKey.uppercased() : "")
+        .help(visible ? title + (shortcut.map { "  " + $0 } ?? "") : "")
+    }
+
+    private var chatStatus: (title: String, tint: Color)? {
+        #if BEACON
+        switch service.beaconChatActivity {
+        case .working: return ("Working", widget?.secondary ?? .white.opacity(0.75))
+        case .needsApproval: return ("Approval needed", .orange)
+        case .unread: return ("New reply", .cyan)
+        case .failed: return ("Failed", .red)
+        case nil: return nil
+        }
+        #else
+        return nil
+        #endif
     }
 
     private func tint(for module: NotchModule) -> Color {

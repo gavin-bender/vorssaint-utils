@@ -5,7 +5,7 @@
 import AppKit
 
 /// One ephemeral Codex thread per panel conversation. The blocking transport and
-/// the thread ID belong to this queue; only text and status reach the UI.
+/// the thread ID belong to this queue; the UI receives replies, status, and approvals.
 final class BeaconChatSession {
     enum Failure: LocalizedError {
         case codex(AgentCodexServer.Failure), configuredTools, noReply, incomplete
@@ -23,20 +23,31 @@ final class BeaconChatSession {
         }
     }
 
+    struct Reply: Sendable {
+        let text: String
+        let images: [BeaconChatImage]
+    }
+
+    private let mode: BeaconChatMode
     private let queue = DispatchQueue(label: "Beacon.quick-chat", qos: .userInitiated)
     private let cancellation = BoundedProcessCancellation()
     private var connection: AgentCodexConversation?
     private var threadID: String?
     private static let timeout: TimeInterval = 120
 
-    func send(_ text: String, history: [BeaconChatArchive.Message],
+    init(mode: BeaconChatMode) { self.mode = mode }
+
+    func send(_ text: String, attachments: [BeaconChatAttachment], history: [BeaconChatArchive.Message], autoApprove: Bool,
               update: @escaping @MainActor (String) -> Void,
-              completion: @escaping @MainActor (Result<String, Failure>) -> Void) {
+              approval: @escaping @MainActor (BeaconChatApproval?) -> Void,
+              completion: @escaping @MainActor (Result<Reply, Failure>) -> Void) {
         queue.async {
             guard !self.cancellation.isCancelled else { return }
-            let result = self.reply(to: text, history: history) { reply in
+            let result = self.reply(to: text, attachments: attachments, history: history, autoApprove: autoApprove, update: { reply in
                 DispatchQueue.main.async { update(reply) }
-            }
+            }, approval: { prompt in
+                DispatchQueue.main.async { approval(prompt) }
+            })
             if case .failure = result { self.disconnect() }
             DispatchQueue.main.async { completion(result) }
         }
@@ -60,21 +71,19 @@ final class BeaconChatSession {
         guard let executable = AgentCodexServer.executable(apps: apps, home: home,
                                                            searchPath: ProcessInfo.processInfo.environment["PATH"])
         else { return .failure(.codex(.missing)) }
-        // Quick chat does not need a project, connectors, or permission to run actions.
-        let options = ["features.apps=false", "features.hooks=false", "features.memories=false",
-                       "features.shell_tool=false", "features.browser_use=false", "features.computer_use=false",
-                       "features.image_generation=false", "features.mcp_lazy_stdio_startup=true", "web_search=\"disabled\""]
-            .flatMap { ["-c", $0] }
+        let options = mode.serverOptions
         let environment = AgentCodexServer.environment(for: executable, searchPath: nil)
         do {
             var server = try open(executable, environment: environment, options: options)
-            let externalTools = try Self.enabledMCPServers(on: server)
-            if !externalTools.isEmpty {
-                // Codex merges TOML tables, so an empty table does not clear configured servers.
-                disconnect()
-                let disabled = externalTools.flatMap { ["-c", "mcp_servers.\($0).enabled=false"] }
-                server = try open(executable, environment: environment, options: options + disabled)
-                guard try Self.enabledMCPServers(on: server).isEmpty else { throw Failure.configuredTools }
+            if !mode.usesTools {
+                let externalTools = try Self.enabledMCPServers(on: server)
+                if !externalTools.isEmpty {
+                    // Codex merges TOML tables, so an empty table does not clear configured servers.
+                    disconnect()
+                    let disabled = externalTools.flatMap { ["-c", "mcp_servers.\($0).enabled=false"] }
+                    server = try open(executable, environment: environment, options: options + disabled)
+                    guard try Self.enabledMCPServers(on: server).isEmpty else { throw Failure.configuredTools }
+                }
             }
             let account = try server.ask("account/read").mapError(Failure.codex).get()
             if let failure = AgentCodexServer.signInFailure(account) { throw Failure.codex(failure) }
@@ -88,7 +97,7 @@ final class BeaconChatSession {
 
     private func open(_ executable: URL, environment: [String: String], options: [String]) throws -> AgentCodexConversation {
         guard let server = AgentCodexConversation(executable, environment: environment, timeout: Self.timeout,
-                                                   cancellation: cancellation, options: options)
+                                                   cancellation: cancellation, options: options, loadPlugins: mode.usesTools)
         else { throw Failure.codex(.unreachable) }
         connection = server
         try server.start(name: "beacon", title: "Beacon", capabilities: ["experimentalApi": true, "requestAttestation": false])
@@ -108,20 +117,16 @@ final class BeaconChatSession {
         return enabled
     }
 
-    private func reply(to text: String, history: [BeaconChatArchive.Message],
-                       update: (String) -> Void) -> Result<String, Failure> {
+    private func reply(to text: String, attachments: [BeaconChatAttachment], history: [BeaconChatArchive.Message], autoApprove: Bool,
+                       update: (String) -> Void, approval: @escaping (BeaconChatApproval?) -> Void) -> Result<Reply, Failure> {
         let server: AgentCodexConversation
         switch connect() {
         case .success(let connection): server = connection
         case .failure(let error): return .failure(error)
         }
-        server.renewDeadline(timeout: Self.timeout)
+        server.renewDeadline(timeout: mode.usesTools ? 300 : Self.timeout)
         if threadID == nil {
-            let result = server.ask("thread/start", [
-                "ephemeral": true, "cwd": "/", "sandbox": "read-only", "approvalPolicy": "never",
-                "modelProvider": "openai", "environments": [String](),
-                "developerInstructions": "You are Beacon’s quick-chat assistant. Have a short conversation. Answer the user directly without using tools or referring to a project."
-            ])
+            let result = server.ask("thread/start", mode.threadParameters)
             switch result {
             case .failure(let error): return .failure(.codex(error))
             case .success(let value):
@@ -130,7 +135,7 @@ final class BeaconChatSession {
                 guard let id = thread["id"] as? String else { return .failure(.codex(.unreachable)) }
                 let items: [[String: Any]] = BeaconChatArchive.recentContext(history).map { message in
                     ["type": "message", "role": message.fromUser ? "user" : "assistant",
-                     "content": [["type": message.fromUser ? "input_text" : "output_text", "text": message.text]]]
+                     "content": [["type": message.fromUser ? "input_text" : "output_text", "text": message.contextText]]]
                 }
                 if !items.isEmpty, case .failure(let error) = server.ask("thread/inject_items", ["threadId": id, "items": items]) {
                     return .failure(.codex(error))
@@ -141,12 +146,9 @@ final class BeaconChatSession {
         guard let threadID else { return .failure(.codex(.unreachable)) }
 
         var earlyEvents: [[String: Any]] = []
-        let input: [[String: Any]] = [["type": "text", "text": text, "text_elements": [String]()]]
-        let result = server.ask("turn/start", [
-            "threadId": threadID, "input": input, "environments": [String]()
-        ]) { event in
-            if event["id"] != nil { Self.decline(event, on: server) }
-            else if earlyEvents.count < 128 { earlyEvents.append(event) }
+        let result = server.ask("turn/start", mode.turnParameters(threadID: threadID, text: text, attachments: attachments)) { event in
+            if earlyEvents.count < 128 { earlyEvents.append(event) }
+            else { Self.decline(event, on: server) }
         }
         let turnID: String
         switch result {
@@ -160,7 +162,32 @@ final class BeaconChatSession {
 
         var turn = BeaconChatTurn(threadID: threadID, turnID: turnID)
         var nextUpdate = DispatchTime.now()
+        var approvals: [BeaconChatApproval] = []
         func receive(_ event: [String: Any]) {
+            if event["id"] != nil, event["method"] is String {
+                if mode.usesTools, let prompt = BeaconChatApproval(event, threadID: threadID, turnID: turnID, autoApprove: autoApprove) {
+                    if let response = prompt.response {
+                        _ = server.send(response)
+                        return
+                    }
+                    if approvals.contains(where: { $0.requestID == prompt.requestID }) { return }
+                    if approvals.count < 8 {
+                        approvals.append(prompt)
+                        if approvals.count == 1 { approval(prompt) }
+                        return
+                    }
+                }
+                Self.decline(event, on: server)
+                return
+            }
+            if event["method"] as? String == "serverRequest/resolved",
+               let params = event["params"] as? [String: Any], params["threadId"] as? String == threadID,
+               let id = params["requestId"] as? AnyHashable {
+                let wasVisible = approvals.first?.requestID == id
+                approvals.removeAll { $0.requestID == id }
+                if wasVisible { approval(approvals.first) }
+                return
+            }
             let changed = turn.receive(event)
             if changed, DispatchTime.now() >= nextUpdate {
                 update(turn.text)
@@ -169,13 +196,16 @@ final class BeaconChatSession {
         }
         for event in earlyEvents where turn.status == nil { receive(event) }
         while turn.status == nil {
-            guard let event = server.next() else { return .failure(.codex(.unreachable)) }
-            if event["id"] != nil { Self.decline(event, on: server) }
-            else { receive(event) }
+            guard let event = server.next(poll: {
+                guard let response = approvals.first?.response, server.send(response) else { return }
+                approvals.removeFirst()
+                approval(approvals.first)
+            }) else { return .failure(.codex(.unreachable)) }
+            receive(event)
         }
         guard turn.status == "completed" else { return .failure(.incomplete) }
         let reply = turn.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return reply.isEmpty ? .failure(.noReply) : .success(reply)
+        return reply.isEmpty && turn.images.isEmpty ? .failure(.noReply) : .success(Reply(text: reply, images: turn.images))
     }
 
     private static func decline(_ request: [String: Any], on server: AgentCodexConversation) {

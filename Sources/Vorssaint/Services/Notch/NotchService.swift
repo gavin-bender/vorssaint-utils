@@ -128,11 +128,14 @@ final class NotchService: ObservableObject {
     @Published private(set) var showingAppPanel = false
     @Published private(set) var showingSections = false
     @Published private(set) var sectionQuery = ""
-    @Published var highlightedSection: NotchModule? { didSet { revealHighlightedSection() } }
+    @Published var highlightedSection: NotchSectionDestination? { didSet { revealHighlightedSection() } }
     /// The gallery's first visible row; the rows above it have stepped away.
     @Published private(set) var sectionRow = 0
     @Published private(set) var modules: [NotchModule] = []
     @Published private(set) var notice: NotchNotice?
+    #if BEACON
+    @Published private(set) var beaconChatActivity: BeaconChatActivity?
+    #endif
     @Published private(set) var noticeExpanded = false
     /// A compact notice stays drawn while the island closes around it.
     @Published private(set) var departingNotice: NotchNotice?
@@ -1513,7 +1516,7 @@ final class NotchService: ObservableObject {
         if useReopeningSurface && reopening.sections {
             sectionQuery = ""
             sectionRow = 0
-            highlightedSection = destination
+            highlightedSection = .module(destination)
         }
         let metric = metric.flatMap { metricIsAvailable($0) ? $0 : nil }
         let closesCommandBar = showingCommandBar
@@ -1829,11 +1832,28 @@ final class NotchService: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
     }
 
-    var filteredSections: [NotchModule] {
-        NotchSupport.filteredModules(modules, query: sectionQuery) { module in
+    var filteredSections: [NotchSectionDestination] {
+        #if BEACON
+        let includeChat = AppFeature.commandBar.isAvailable
+        #else
+        let includeChat = false
+        #endif
+        return NotchSupport.sectionDestinations(modules, query: sectionQuery, includeChat: includeChat) { module in
             let language = L10n.shared.language
             let music = module == .music ? FeatureStrings.notch(language).music : ""
             return [module.title(language), module.rawValue, music].joined(separator: " ")
+        }
+    }
+
+    func chooseSection(_ destination: NotchSectionDestination) {
+        switch destination {
+        case .module(let module): select(module)
+        case .chat:
+            #if BEACON
+            guard AppFeature.commandBar.isAvailable else { return }
+            if expanded || peeking { collapse() }
+            CommandBarService.shared.openChat()
+            #endif
         }
     }
 
@@ -1854,7 +1874,7 @@ final class NotchService: ObservableObject {
             // The gallery opens from its top, stepping only as far as the
             // current section's row.
             sectionRow = 0
-            highlightedSection = selected
+            highlightedSection = .module(selected)
             open(appPanel: showingAppPanel, metric: selectedMetric, sections: true)
         }
     }
@@ -1890,13 +1910,13 @@ final class NotchService: ObservableObject {
               (panel?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if event.keyCode == 48, modifiers.isEmpty || modifiers == .shift {
-            highlightedSection = NotchSupport.adjacentModule(to: highlightedSection, modules: filteredSections,
-                                                             backwards: modifiers == .shift)
+            highlightedSection = NotchSupport.adjacentItem(to: highlightedSection, in: filteredSections,
+                                                           backwards: modifiers == .shift)
             return true
         }
         guard modifiers.isEmpty else { return false }
         if event.keyCode == 36 || event.keyCode == 76 {
-            if let target = highlightedSection, filteredSections.contains(target) { select(target) }
+            if let target = highlightedSection, filteredSections.contains(target) { chooseSection(target) }
             return true
         }
         let direction: QuickToolsSupport.GridDirection
@@ -1912,8 +1932,8 @@ final class NotchService: ObservableObject {
         // While typing, the side arrows keep editing the query and the
         // vertical pair steps through the matches in order.
         guard sectionQuery.isEmpty else {
-            highlightedSection = NotchSupport.adjacentModule(to: highlightedSection, modules: sections,
-                                                             backwards: direction == .up)
+            highlightedSection = NotchSupport.adjacentItem(to: highlightedSection, in: sections,
+                                                           backwards: direction == .up)
             return true
         }
         let index = highlightedSection.flatMap { sections.firstIndex(of: $0) } ?? 0
@@ -5439,6 +5459,20 @@ extension NotchService {
         }
     }
 }
+
+#if BEACON
+extension NotchService {
+    var isUsingWidget: Bool {
+        expanded || peeking || noticeExpanded || captureControls != nil || dragPlaceholder || showsCompactActivityPicker
+            || (inside && panel?.isVisible == true)
+    }
+
+    /// Status only: a chat cannot resize, open, or change the selection of the island.
+    func setBeaconChatActivity(_ activity: BeaconChatActivity?) {
+        if beaconChatActivity != activity { beaconChatActivity = activity }
+    }
+}
+#endif
 
 extension NSScreen {
     var beaconCameraPill: CGRect? {

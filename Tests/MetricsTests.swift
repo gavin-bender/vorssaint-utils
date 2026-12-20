@@ -115,7 +115,10 @@ struct MetricsTests {
             ("command-bar", {
                 BeaconThemeTests.run(suite)
                 BeaconChatTurnTests.run(suite)
+                BeaconChatToolsTests.run(suite)
+                BeaconChatMathTests.run(suite)
                 BeaconChatArchiveTests.run(suite)
+                BeaconChatAttachmentTests.run(suite)
                 CommandBarFeatureTests.run(suite)
                 CommandBarSelectionTests.run(suite)
             }),

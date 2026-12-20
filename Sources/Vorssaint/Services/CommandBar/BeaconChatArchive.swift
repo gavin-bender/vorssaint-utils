@@ -10,6 +10,13 @@ struct BeaconChatArchive: Codable, Equatable {
         var id = UUID()
         let text: String
         let fromUser: Bool
+        var attachmentNames: [String]? = nil
+
+        var contextText: String {
+            guard let attachmentNames, !attachmentNames.isEmpty else { return text }
+            let note = "Previous attachments (contents not restored): " + attachmentNames.joined(separator: ", ")
+            return text.isEmpty ? note : text + "\n\n" + note
+        }
     }
 
     struct Chat: Codable, Equatable, Identifiable {
@@ -17,8 +24,10 @@ struct BeaconChatArchive: Codable, Equatable {
         var messages: [Message]
 
         var title: String {
-            let first = messages.first(where: \.fromUser)?.text ?? "Chat"
-            return String(first.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(72))
+            let first = messages.first(where: \.fromUser)
+            let text = first?.text ?? ""
+            let title = text.isEmpty ? (first?.attachmentNames?.first ?? "Chat") : text
+            return String(title.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(72))
         }
     }
 
@@ -52,7 +61,7 @@ struct BeaconChatArchive: Codable, Equatable {
     static func recentContext(_ messages: [Message]) -> [Message] {
         var remaining = 64 * 1024
         return Array(messages.suffix(40).reversed().prefix { message in
-            remaining -= message.text.utf8.count
+            remaining -= message.contextText.utf8.count
             return remaining >= 0
         }.reversed())
     }

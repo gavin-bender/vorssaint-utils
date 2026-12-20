@@ -617,6 +617,7 @@ enum DefaultsKey {
     static let scratchpadShortcut = "scratchpadShortcut"
     static let commandBarShortcutEnabled = "commandBarShortcutEnabled"
     static let commandBarShortcut = "commandBarShortcut"
+    static let beaconChatAutoApprove = "beaconChatAutoApprove"
     /// Compact mode: an empty field shows nothing but itself. Off by default
     static let commandBarSpotlight = "commandBarSpotlight"
     static let commandBarCompactMode = "commandBarCompactMode"
@@ -1845,6 +1846,7 @@ enum Defaults {
         DefaultsKey.scratchpadShortcutEnabled: false,
         DefaultsKey.scratchpadShortcut: GlobalShortcut.scratchpadDefault.storageValue,
         DefaultsKey.commandBarShortcutEnabled: false,
+        DefaultsKey.beaconChatAutoApprove: false,
         DefaultsKey.commandBarCompactMode: false,
         DefaultsKey.commandBarASCIILayoutEnabled: false,
         DefaultsKey.commandBarDisabledSources: "",

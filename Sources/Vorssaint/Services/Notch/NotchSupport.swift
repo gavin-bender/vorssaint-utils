@@ -39,6 +39,11 @@ enum BeaconIslandProfile {
     ]
 }
 
+/// A picker destination need not be a configurable island page.
+enum NotchSectionDestination: Hashable {
+    case module(NotchModule), chat
+}
+
 enum NotchModule: String, CaseIterable, Identifiable {
     case controls, mixer, music, clipboard, captures, files, system, tools, calendar, notifications, timer, camera, downloads, scratchpad, agents, watch
     var id: String { rawValue }
@@ -1737,10 +1742,23 @@ enum NotchSupport {
         }
     }
 
+    static func sectionDestinations(_ modules: [NotchModule], query: String, includeChat: Bool,
+                                    title: (NotchModule) -> String) -> [NotchSectionDestination] {
+        var destinations = filteredModules(modules, query: query, title: title).map(NotchSectionDestination.module)
+        if includeChat, CommandBarSearch.normalized(query).split(separator: " ").allSatisfy({ "ai chat codex beacon".contains($0) }) {
+            destinations.append(.chat)
+        }
+        return destinations
+    }
+
     static func adjacentModule(to selected: NotchModule?, modules: [NotchModule], backwards: Bool) -> NotchModule? {
-        guard !modules.isEmpty else { return nil }
-        guard let selected, let index = modules.firstIndex(of: selected) else { return modules.first }
-        return modules[(index + (backwards ? modules.count - 1 : 1)) % modules.count]
+        adjacentItem(to: selected, in: modules, backwards: backwards)
+    }
+
+    static func adjacentItem<Item: Equatable>(to selected: Item?, in items: [Item], backwards: Bool) -> Item? {
+        guard !items.isEmpty else { return nil }
+        guard let selected, let index = items.firstIndex(of: selected) else { return items.first }
+        return items[(index + (backwards ? items.count - 1 : 1)) % items.count]
     }
 
     /// The arrow keys step through a searched list without wrapping; the

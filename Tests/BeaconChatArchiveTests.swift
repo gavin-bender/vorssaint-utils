@@ -27,9 +27,15 @@ enum BeaconChatArchiveTests {
 
             reopened.newChat()
             suite.expect(reopened.messages.isEmpty && reopened.chats.count == 1, "new chat preserves the previous chat")
-            reopened.append(.init(text: "Another conversation", fromUser: true))
-            suite.expect(reopened.chats.count == 2 && reopened.chats.first?.title == "Another conversation",
-                         "past chats are ordered by recent messages")
+            reopened.append(.init(text: "", fromUser: true, attachmentNames: ["Screenshot.jpg", "notes.pdf"]))
+            suite.expect(reopened.chats.count == 2 && reopened.chats.first?.title == "Screenshot.jpg",
+                         "an attachment-only chat uses its first filename as a title")
+            try reopened.save(to: url)
+            let savedAttachment = try BeaconChatArchive.load(from: url).messages.first
+            suite.expect(savedAttachment?.attachmentNames == ["Screenshot.jpg", "notes.pdf"] && savedAttachment?.text == "",
+                         "history retains filenames without storing attachment contents")
+            suite.expect(savedAttachment?.contextText == "Previous attachments (contents not restored): Screenshot.jpg, notes.pdf",
+                         "history replay does not imply attachment contents are available after reopening")
             reopened.select(originalID)
             suite.expect(reopened.messages.map(\.text) == ["First question", "First reply"], "history can reopen an earlier chat")
             reopened.delete(originalID)

@@ -457,7 +457,7 @@ struct NotchView: View {
     /// menu of its own. The floating buttons and the keys reach them too.
     @ViewBuilder private var islandMenu: some View {
         #if BEACON
-        Button(action: CommandBarService.shared.openChat) {
+        Button { service.chooseSection(.chat) } label: {
             Label("AI Chat", systemImage: "sparkles")
         }
         #endif

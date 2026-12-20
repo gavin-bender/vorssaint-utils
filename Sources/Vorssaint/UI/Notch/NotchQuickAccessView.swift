@@ -175,6 +175,11 @@ struct NotchQuickAccessView: View {
                 .font(.system(size: widget == nil ? 17 : 16, weight: .medium))
                 .foregroundStyle(widget.map { selected ? $0.accent : $0.foreground } ?? .white)
                 .frame(width: NotchQuickAccessLayout.diameter, height: NotchQuickAccessLayout.diameter)
+                .overlay(alignment: .topTrailing) {
+                    #if BEACON
+                    if action == .explore, !isBack { NotchChatPickerBadge(service: service).padding(5) }
+                    #endif
+                }
                 // In glass the drop beneath carries the island's shade, which
                 // the window server does not count as the window's own pixels:
                 // a faint fill keeps the whole circle from passing clicks to

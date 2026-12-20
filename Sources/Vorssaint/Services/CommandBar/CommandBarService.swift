@@ -103,7 +103,15 @@ final class CommandBarService: ObservableObject {
     /// above the list are about to act on.
     @Published private(set) var selectionPreview = ""
     @Published private(set) var selectedIndex = 0
-    @Published private(set) var mode: Mode = .search
+    @Published private(set) var mode: Mode = .search {
+        didSet {
+            #if BEACON
+            if (oldValue == .chat) != (mode == .chat) {
+                MainActor.assumeIsolated { BeaconChatModel.shared.setPresented(mode == .chat) }
+            }
+            #endif
+        }
+    }
     @Published private(set) var presentationID = UUID()
     @Published private(set) var shortcutRegistrationFailed = false
     /// Rows whose own combination the system refused, because another app got
@@ -350,6 +358,18 @@ final class CommandBarService: ObservableObject {
     }
 
     #if BEACON
+    func captureChatScreenshot() {
+        guard mode == .chat, let window = presentation == .island ? islandHost : panel, window.isVisible else { return }
+        MainActor.assumeIsolated { BeaconChatModel.shared.captureScreenshot(on: window) }
+    }
+
+    func reopenChatAfterReply() {
+        guard !NotchService.shared.isUsingWidget, SessionActivity.shared.isActive,
+              let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+              session["CGSSessionScreenIsLocked"] as? Bool != true else { return }
+        openChat()
+    }
+
     func openChat() {
         if isVisible {
             guard mode == .search else { return }
@@ -3634,7 +3654,17 @@ final class CommandBarService: ObservableObject {
                 case "x" where navigationModifiers == [.command]:
                     return NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: panel) ? nil : event
                 case "v" where navigationModifiers == [.command]:
+                    #if BEACON
+                    if self.mode == .chat, MainActor.assumeIsolated({ BeaconChatModel.shared.pasteAttachments() }) {
+                        return nil
+                    }
+                    #endif
                     return NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: panel) ? nil : event
+                #if BEACON
+                case "s" where navigationModifiers == [.command] && self.mode == .chat:
+                    if !event.isARepeat { self.captureChatScreenshot() }
+                    return nil
+                #endif
                 default:
                     break
                 }

@@ -175,11 +175,33 @@ struct NotchIconButton: View {
 struct NotchSectionsButton: View {
     let action: () -> Void
     @ObservedObject private var l10n = L10n.shared
+    @Environment(\.notchPresentation) private var presented
 
     var body: some View {
         NotchIconButton(symbol: "square.grid.2x2", title: FeatureStrings.notch(l10n.language).sectionsTitle, action: action)
+            .overlay(alignment: .topTrailing) {
+                #if BEACON
+                if presented { NotchChatPickerBadge(service: .shared).padding(3) }
+                #endif
+            }
     }
 }
+
+#if BEACON
+struct NotchChatPickerBadge: View {
+    @ObservedObject var service: NotchService
+
+    var body: some View {
+        if service.beaconChatActivity == .unread || service.beaconChatActivity == .needsApproval {
+            Circle()
+                .fill(service.beaconChatActivity == .needsApproval ? Color.orange : Color.accentColor)
+                .frame(width: 6, height: 6)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+#endif
 
 /// A short island puts the glyph beside its message; taller ones stack them.
 /// Actions, when a page has a next step to offer, follow the message.
