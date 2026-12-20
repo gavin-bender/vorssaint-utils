@@ -74,6 +74,7 @@ struct NotchQuickAccessView: View {
     @ObservedObject private var microphone = MicMuteService.shared
     @ObservedObject private var recorder = ScreenRecorderService.shared
     @AppStorage(DefaultsKey.notchLiquidGlassEnabled) private var glass = false
+    @AppStorage(DefaultsKey.notchWidgetButtonGlass) private var widgetButtonGlass = true
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -112,6 +113,30 @@ struct NotchQuickAccessView: View {
         .tint(widget?.accent ?? .white)
         .allowsHitTesting(motion.interactive)
         .accessibilityHidden(!motion.interactive)
+    }
+
+    private func widgetBackground(_ widget: BeaconWidgetStyle, selected: Bool) -> some View {
+        let diameter = NotchQuickAccessLayout.diameter
+        return Group {
+            if widgetButtonGlass {
+                WorkspaceWidgetMaterial(size: CGSize(width: diameter, height: diameter), cornerRadius: diameter / 2)
+            } else {
+                Circle().fill(widget.raised)
+            }
+        }
+        .overlay {
+            if selected {
+                Circle().fill(widget.accent.opacity(0.16))
+            } else if widgetButtonGlass {
+                Circle().fill(Color.black.opacity(0.01))
+            }
+        }
+        .overlay {
+            if selected || contrast == .increased || !widgetButtonGlass {
+                Circle().strokeBorder(selected ? widget.accent : widget.foreground.opacity(
+                    contrast == .increased ? 0.65 : 0.12), lineWidth: 1)
+            }
+        }
     }
 
     private func bubble(_ button: NotchQuickButton) -> some View {
@@ -156,17 +181,7 @@ struct NotchQuickAccessView: View {
                 // the app behind, not just the glyph.
                 .background {
                     if let widget {
-                        let diameter = NotchQuickAccessLayout.diameter
-                        WorkspaceWidgetMaterial(size: CGSize(width: diameter, height: diameter), cornerRadius: diameter / 2)
-                            .overlay {
-                                Circle().fill(selected ? widget.accent.opacity(0.16) : Color.black.opacity(0.01))
-                            }
-                            .overlay {
-                                if selected || contrast == .increased {
-                                    Circle().strokeBorder(selected ? widget.accent : widget.foreground.opacity(0.65),
-                                                          lineWidth: 1)
-                                }
-                            }
+                        widgetBackground(widget, selected: selected)
                     } else {
                         Circle().fill(followsGlass ? Color.black.opacity(0.02) : Color.black)
                             .overlay {

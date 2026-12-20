@@ -105,6 +105,7 @@ struct NotchSettings: View {
     @AppStorage(DefaultsKey.clipboardHistoryEnabled) private var clipboardHistoryEnabled = false
     @AppStorage(DefaultsKey.notchHoverExpands) private var hoverExpand = true
     @AppStorage(DefaultsKey.notchQuickAccessLayout) private var accessData = Data()
+    @AppStorage(DefaultsKey.notchWidgetButtonGlass) private var widgetButtonGlass = true
     @State private var tab = NotchSettingsTab.layout
     @State private var selectedModule = NotchModule.controls
     @State private var draggingModule: NotchModule?
@@ -259,6 +260,13 @@ struct NotchSettings: View {
                     HStack(spacing: 10) {
                         silhouetteChoice(.capsule, title: text.capsuleShape)
                         silhouetteChoice(.notch, title: text.notchShape)
+                    }
+                    if AppInfo.isHostedByOmniWM {
+                        SettingsChoiceRow(symbol: "circle.lefthalf.filled", title: "Floating buttons",
+                                          selection: $widgetButtonGlass) {
+                            Text("Frosted glass").tag(true)
+                            Text("Solid").tag(false)
+                        }
                     }
                     // An island kept on a camera, or away with the lid closed,
                     // shows neither shape, so the card says where to change that.

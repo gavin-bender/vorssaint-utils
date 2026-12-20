@@ -2865,7 +2865,12 @@ enum NotchTests {
                "an intentionally empty layout does not resurrect legacy buttons")
         let recoveredLayout = SettingsBackupSupport.sanitizedSettings(from: [
             SettingsBackupSupport.formatVersionKey: SettingsBackupSupport.formatVersion,
-            SettingsBackupSupport.settingsKey: [DefaultsKey.notchQuickAccessLayout: layout.encoded]])
+            SettingsBackupSupport.settingsKey: [DefaultsKey.notchQuickAccessLayout: layout.encoded,
+                                                DefaultsKey.notchWidgetButtonGlass: false]])
+        suite.expect(Defaults.registeredDefaults[DefaultsKey.notchWidgetButtonGlass] as? Bool == true,
+               "floating widget buttons default to frosted glass")
+        suite.expect(recoveredLayout?[DefaultsKey.notchWidgetButtonGlass] as? Bool == false,
+               "backup preserves solid widget buttons independently of the island background")
         suite.expect(recoveredLayout?[DefaultsKey.notchQuickAccessLayout] as? Data == layout.encoded,
                "backup preserves the visual layout and its stable button identities")
         defaults.removeObject(forKey: DefaultsKey.notchQuickAccessLayout)
