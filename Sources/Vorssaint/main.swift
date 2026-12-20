@@ -99,7 +99,7 @@ if AppInfo.isHostedByOmniWM {
             DispatchQueue.main.async { NSApp.terminate(nil) }
         } else {
             DispatchQueue.main.async {
-                if BeaconTheme.shared.receive(commands) {
+                if BeaconTheme.shared.receive(commands, bar: NotchService.shared.barCommand) {
                     (NSApp.delegate as? AppDelegate)?.openHostedSettings()
                 }
             }

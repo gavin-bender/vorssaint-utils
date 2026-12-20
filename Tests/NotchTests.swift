@@ -1840,6 +1840,57 @@ enum NotchTests {
     }
 
     static func run(_ suite: TestSuite) {
+        let external = CGRect(x: -1920, y: 240, width: 1920, height: 1080)
+        let flat = NotchGeometry(screen: external, safeAreaTop: 0, cameraWidth: 0, silhouette: .notch)
+        let hosted = flat.belowWorkspaceBar(drop: 49)
+        let page = hosted.frame(for: CGSize(width: 400, height: 250))
+        suite.expect(hosted.floats && page.midX == external.midX && page.maxY == external.maxY - 49,
+                     "open controls float below the external workspace bar")
+        suite.expect(flat.belowWorkspaceBar(drop: nil) == flat, "standalone layout is unchanged")
+        let bounds = CGRect(origin: .zero, size: page.size)
+        let widget = NotchShape.island(height: page.height, geometry: hosted).path(in: bounds)
+        let corner = CGPoint(x: widget.boundingRect.minX + 7, y: 7)
+        let player = hosted.page(.music, controls: [], sectionsButton: false)
+        let playerSize = player.expandedSize(module: .music)
+        let playerBody = NotchLayout.capsuleBody(in: CGRect(origin: .zero, size: playerSize), gap: 0)
+        let agentPage = hosted.page(.agents, controls: [], sectionsButton: false)
+        suite.expect(playerBody.width == 396 && player.contentSize(for: playerSize).width == NotchLayout.musicContentWidth
+                     && player.widgetGroupInset == 12 && player.pageBottomInset == 14,
+                     "the music group keeps the original player width inside its padding")
+        let agentSize = agentPage.expandedSize(module: .agents, agentsHeight: 900)
+        suite.expect(agentPage.contentSize(for: agentSize) == CGSize(width: 424, height: NotchLayout.compactContentHeight)
+                     && agentSize.width > agentSize.height,
+                     "compact AI usage keeps its two-column width and scrolls within the original height")
+        let spaciousBar = NotchGeometry(screen: external, safeAreaTop: 0, cameraWidth: 0, layout: .spacious)
+            .belowWorkspaceBar(drop: 49)
+        let wide = spaciousBar.page(.agents, controls: [], sectionsButton: false)
+        suite.expect(wide.contentSize(for: wide.expandedSize(module: .agents, agentsHeight: 900))
+                     == CGSize(width: 504, height: NotchLayout.spaciousContentHeight),
+                     "spacious AI usage also stays wide with many cards")
+        let custom = NotchGeometry(screen: external, safeAreaTop: 0, cameraWidth: 0, layout: .custom,
+                                   customWidth: 580, customHeight: 300).belowWorkspaceBar(drop: 49)
+        for module in [NotchModule.music, .timer, .calendar, .agents] {
+            let customPage = custom.page(module, controls: [], sectionsButton: false)
+            let size = customPage.expandedSize(module: module, agentsHeight: 900)
+            suite.expect(size.width == 580 && size.height <= 300, "widget pages respect the custom island size")
+        }
+        suite.expect(hosted.isWorkspaceWidget && !flat.isWorkspaceWidget && !flat.nativeIslandSatellite.isWorkspaceWidget
+                     && widget.contains(corner)
+                     && !Path(NotchLayout.capsulePath(in: bounds, gap: 0)).contains(corner),
+                     "only the hosted page uses the tighter workspace popover corners")
+        suite.expect(hosted.contains(CGPoint(x: page.minX + corner.x, y: page.maxY - corner.y), in: page.size)
+                     && !hosted.contains(CGPoint(x: page.minX + widget.boundingRect.minX + 1, y: page.maxY - 1), in: page.size),
+                     "the widget accepts clicks inside its new corners but leaves the outside transparent")
+        for width: CGFloat in [48, 180] {
+            let physical = NotchGeometry(screen: external, safeAreaTop: 36, cameraWidth: width)
+            suite.expect(physical.belowWorkspaceBar(drop: 49) == physical, "a camera never uses the bar drop")
+        }
+        for mode in NotchDisplay.allCases {
+            suite.expect(mode.hosted(hasBar: false, screens: 2) == mode, "no bar preserves the display policy")
+            suite.expect(mode.hosted(hasBar: true, screens: 1) == mode, "single monitor keeps its display")
+            suite.expect(mode.hosted(hasBar: true, screens: 2) == (mode == .automatic ? .all : mode),
+                         "mixed displays get both surfaces unless explicitly restricted")
+        }
         cameraIsland(suite)
         nativeIslandAvoidance(suite)
         shortcutContracts(suite)

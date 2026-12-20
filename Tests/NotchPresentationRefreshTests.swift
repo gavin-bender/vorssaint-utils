@@ -157,6 +157,7 @@ enum NotchPresentationRefreshContract {
         }
     }
     class State: ObservableObject {
+        var usesBar = false
         var yieldingToSearch = false
         var hidesEmptyIsland = false
         var hostedByOmniWM = false
@@ -782,6 +783,22 @@ enum NotchPresentationRefreshContract {
         suite.expect(empty.panel?.isVisible == true && empty.windowHost?.revealFromHidden == true
                      && empty.windowHost?.transitions.last == .outwardReveal,
                      "returning activities widen outwards after Spotlight closes")
+
+        empty.usesBar = true
+        empty.geometry = NotchGeometry(screen: empty.geometry.screen, safeAreaTop: 0, cameraWidth: 0)
+            .belowWorkspaceBar(drop: 49)
+        empty.refreshPresentation()
+        suite.expect(empty.panel?.isVisible == false, "bar activity withdraws the floating strip")
+        empty.expanded = true
+        empty.refreshPresentation()
+        suite.expect(empty.panel?.isVisible == true && empty.windowHost?.usesGlass == false
+                     && empty.windowHost?.outlineEnabled == false
+                     && empty.windowHost?.frame.maxY == empty.geometry.screen.maxY - 49,
+                     "the same full controls use popover styling below the hosted bar")
+        empty.geometry = material.geometry
+        empty.usesBar = false
+        empty.refreshPresentation()
+        suite.expect(empty.windowHost?.usesGlass == true, "returning to a physical cutout restores island styling")
 
         let returningMusic = Service()
         returningMusic.expanded = false

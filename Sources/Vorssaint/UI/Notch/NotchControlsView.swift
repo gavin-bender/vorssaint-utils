@@ -410,6 +410,7 @@ enum NotchTileAccent {
 /// rail in the island shares. A live reading, such as a running timer's
 /// clock, takes the first line and leaves the title one line below it.
 struct NotchActionTile: View {
+    @Environment(\.beaconWidget) private var widget
     let symbol: String
     let title: String
     var reading: String?
@@ -426,10 +427,11 @@ struct NotchActionTile: View {
         Button(action: action) {
             VStack(spacing: 6) {
                 Image(systemName: symbol).font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(active ? accent.glyph : .white.opacity(0.85))
+                    .foregroundStyle(active ? widget?.accent ?? accent.glyph : widget?.foreground ?? .white.opacity(0.85))
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 40, height: 40)
-                    .background(active ? accent.fill : Color.white.opacity(0.075), in: Circle())
+                    .background(widget.map { active ? $0.accent.opacity(0.16) : $0.raised }
+                                ?? (active ? accent.fill : Color.white.opacity(0.075)), in: Circle())
                     .animation(reduceMotion ? nil : .smooth(duration: 0.26), value: symbol)
                 label
                     .frame(maxWidth: .infinity)

@@ -59,7 +59,11 @@ struct NotchView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .environment(\.colorScheme, .dark)
             .environment(\.notchPresentation, true)
+            .scrollIndicators(service.presentationGeometry.isWorkspaceWidget ? .never : .automatic,
+                              axes: [.horizontal, .vertical])
             .environment(\.notchGlassSurface, usesGlassSurface)
+            .environment(\.beaconWidget, service.presentationGeometry.isWorkspaceWidget
+                         ? BeaconWidgetStyle(beaconTheme.palette) : nil)
             .tint(beaconTheme.palette?.dark.accentColor ?? .white)
             .accessibilityIdentifier("notch.surface")
     }
@@ -69,7 +73,7 @@ struct NotchView: View {
         if #available(macOS 26, *), glass, !reduceTransparency {
             // Resting wings, compact activities and small status notices keep
             // blending into the physical camera cutout.
-            return service.usesGlassSurface
+            return !service.presentationGeometry.isWorkspaceWidget && service.usesGlassSurface
         }
 #endif
         return false
@@ -294,6 +298,13 @@ struct NotchView: View {
         let wraps = geometry.pageTop == .wrapsCamera
         return page
             .frame(width: service.contentSize.width, height: service.contentSize.height, alignment: .top)
+            .padding(geometry.widgetGroupInset)
+            .background {
+                if geometry.widgetGroupInset > 0 {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(BeaconWidgetStyle(beaconTheme.palette).surface)
+                }
+            }
             .clipShape(NotchPageClip(top: geometry.pageTopInset))
             // With no title on screen, VoiceOver still names the page.
             .accessibilityElement(children: .contain)
@@ -320,7 +331,7 @@ struct NotchView: View {
             .environment(\.notchBand, band)
             .padding(.horizontal, NotchLayout.horizontalInset)
             .padding(.top, geometry.headerTopInset)
-            .padding(.bottom, NotchLayout.bottomInset)
+            .padding(.bottom, geometry.pageBottomInset)
             .frame(width: service.expandedSize.width, height: service.expandedSize.height, alignment: .top)
             .contentShape(Rectangle())
             .contextMenu { islandMenu }
@@ -347,7 +358,6 @@ struct NotchView: View {
                     .padding(.bottom, 4)
                     .contentShape(Rectangle())
             }
-            .scrollIndicators(.automatic)
             .notchScrollEdgeFade()
         } else {
             content
@@ -796,6 +806,7 @@ struct NotchShape: Shape {
     /// with its own corners, instead of the outline hanging from the edge.
     var floatingGap: CGFloat? = nil
     var isCircular = false
+    var isWorkspaceWidget = false
     var animatableData: CGFloat {
         get { radius }
         set { radius = newValue }
@@ -804,7 +815,8 @@ struct NotchShape: Shape {
     /// The island's outline at a surface of `height`, as its display draws it.
     static func island(height: CGFloat, geometry: NotchGeometry) -> NotchShape {
         NotchShape(attached: true, radius: NotchLayout.surfaceRadius(height: height),
-                   floatingGap: geometry.floatingGap, isCircular: geometry.isNativeSatellite)
+                   floatingGap: geometry.floatingGap, isCircular: geometry.isNativeSatellite,
+                   isWorkspaceWidget: geometry.isWorkspaceWidget)
     }
 
     func path(in rect: CGRect) -> Path {
@@ -813,7 +825,10 @@ struct NotchShape: Shape {
             return Path(ellipseIn: CGRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side))
         }
         guard attached else { return Path(roundedRect: rect, cornerRadius: radius) }
-        if let floatingGap { return Path(NotchLayout.capsulePath(in: rect, gap: floatingGap)) }
+        if let floatingGap {
+            let maximum: CGFloat = isWorkspaceWidget ? NotchGeometry.widgetRadius : .greatestFiniteMagnitude
+            return Path(NotchLayout.capsulePath(in: rect, gap: floatingGap, maximumRadius: maximum))
+        }
         let shoulder = NotchLayout.shoulder(height: rect.height)
         let bottom = min(radius, rect.height / 2, (rect.width - shoulder * 2) / 2)
         let tangent: CGFloat = 0.55228475

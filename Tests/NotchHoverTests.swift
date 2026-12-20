@@ -88,6 +88,7 @@ enum NotchHoverTests {
         }
     }
     class State {
+        var usesBar = false
         var hidesEmptyIsland = false
         var yieldingToSearch = false
         var noticeFitsInPlace = false

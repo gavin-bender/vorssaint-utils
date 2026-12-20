@@ -71,7 +71,7 @@ struct NotchLevelSlider: NSViewRepresentable {
         if slider.maxValue != upper { slider.maxValue = upper }
         if slider.isVertical != vertical { slider.isVertical = vertical }
         (slider as? NotchLevelControl)?.scrollable = scrollable
-        (slider.cell as? NotchLevelCell)?.fill = NSColor(tint)
+        (slider.cell as? NotchLevelCell)?.fill = NSColor(context.environment.beaconWidget?.accent ?? tint)
         (slider.cell as? NotchLevelCell)?.marker = marker
         (slider.cell as? NotchLevelCell)?.trackThickness = trackThickness
         let bounded = value.isFinite ? min(upper, max(lower, value)) : lower

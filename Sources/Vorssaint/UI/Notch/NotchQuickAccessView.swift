@@ -66,6 +66,10 @@ struct NotchQuickAccessView: View {
     /// Only the glass surface below follows it; it changes every frame of a resize.
     let backdrop: NotchBackdropPresentation
     @ObservedObject private var l10n = L10n.shared
+    @ObservedObject private var theme = BeaconTheme.shared
+    private var widget: BeaconWidgetStyle? {
+        service.presentationGeometry.isWorkspaceWidget ? BeaconWidgetStyle(theme.palette) : nil
+    }
     @ObservedObject private var awake = KeepAwakeManager.shared
     @ObservedObject private var microphone = MicMuteService.shared
     @ObservedObject private var recorder = ScreenRecorderService.shared
@@ -93,7 +97,10 @@ struct NotchQuickAccessView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         Group {
-            if followsGlass {
+            if widget != nil {
+                // No black drops or connecting necks outside the widget.
+                buttons
+            } else if followsGlass {
                 buttons.modifier(NotchQuickAccessGlassSurface(presentation: backdrop, drops: drops))
             } else {
                 buttons.background { drops }
@@ -101,8 +108,8 @@ struct NotchQuickAccessView: View {
         }
         .environment(\.colorScheme, .dark)
         .environment(\.notchPresentation, true)
-        .foregroundStyle(.white)
-        .tint(.white)
+        .foregroundStyle(widget?.foreground ?? .white)
+        .tint(widget?.accent ?? .white)
         .allowsHitTesting(motion.interactive)
         .accessibilityHidden(!motion.interactive)
     }
@@ -140,16 +147,33 @@ struct NotchQuickAccessView: View {
             service.activateQuickAction(action)
         } label: {
             Image(systemName: symbol)
-                .font(.system(size: 17, weight: .medium))
+                .font(.system(size: widget == nil ? 17 : 16, weight: .medium))
+                .foregroundStyle(widget.map { selected ? $0.accent : $0.foreground } ?? .white)
                 .frame(width: NotchQuickAccessLayout.diameter, height: NotchQuickAccessLayout.diameter)
                 // In glass the drop beneath carries the island's shade, which
                 // the window server does not count as the window's own pixels:
                 // a faint fill keeps the whole circle from passing clicks to
                 // the app behind, not just the glyph.
-                .background(followsGlass ? Color.black.opacity(0.02) : Color.black, in: Circle())
-                .overlay {
-                    Circle().strokeBorder(.white.opacity(selected || contrast == .increased ? 0.6 : 0.16), lineWidth: 0.75)
-                        .allowsHitTesting(false)
+                .background {
+                    if let widget {
+                        let diameter = NotchQuickAccessLayout.diameter
+                        WorkspaceWidgetMaterial(size: CGSize(width: diameter, height: diameter), cornerRadius: diameter / 2)
+                            .overlay {
+                                Circle().fill(selected ? widget.accent.opacity(0.16) : Color.black.opacity(0.01))
+                            }
+                            .overlay {
+                                if selected || contrast == .increased {
+                                    Circle().strokeBorder(selected ? widget.accent : widget.foreground.opacity(0.65),
+                                                          lineWidth: 1)
+                                }
+                            }
+                    } else {
+                        Circle().fill(followsGlass ? Color.black.opacity(0.02) : Color.black)
+                            .overlay {
+                                Circle().strokeBorder(.white.opacity(selected || contrast == .increased ? 0.6 : 0.16),
+                                                      lineWidth: 0.75)
+                            }
+                    }
                 }
                 .contentShape(Circle())
         }

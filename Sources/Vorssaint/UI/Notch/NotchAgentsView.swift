@@ -5,6 +5,7 @@ import SwiftUI
 
 /// The AI page: cards the person picked, paired across the strip.
 struct NotchAgentsView: View {
+    @Environment(\.beaconWidget) private var widget
     let size: CGSize
     @ObservedObject private var usage = AgentUsageService.shared
     @ObservedObject private var accounts = CodexProfileLimitsService.shared
@@ -63,9 +64,8 @@ struct NotchAgentsView: View {
             } else {
                 let rows = rows
                 TimelineView(.periodic(from: .now, by: 15)) { context in
-                    if NotchAgentSupport.contentHeight(rows) > size.height + 0.5 {
+                    if NotchAgentSupport.contentHeight(rows, widget: widget != nil) > size.height + 0.5 {
                         ScrollView { grid(rows, now: context.date) }
-                            .scrollIndicators(.automatic)
                     } else {
                         grid(rows, now: context.date)
                     }
@@ -99,12 +99,12 @@ struct NotchAgentsView: View {
     }
 
     private func grid(_ rows: [[NotchAgentTile]], now: Date) -> some View {
-        VStack(spacing: NotchAgentSupport.spacing) {
+        VStack(spacing: widget == nil ? NotchAgentSupport.spacing : 12) {
             ForEach(rows, id: \.first?.id) { row in
-                HStack(spacing: NotchAgentSupport.spacing) {
+                HStack(spacing: widget == nil ? NotchAgentSupport.spacing : 12) {
                     ForEach(row) { tile in card(tile, now: now) }
                 }
-                .frame(height: NotchAgentSupport.height(of: row))
+                .frame(height: NotchAgentSupport.rowHeight(row, widget: widget != nil))
             }
         }
         .frame(maxWidth: .infinity, alignment: .top)
@@ -172,17 +172,18 @@ struct NotchAgentsView: View {
 }
 
 private struct NotchAgentChip: View {
+    @Environment(\.beaconWidget) private var widget
     let text: String
     var tint: Color = .white
 
     var body: some View {
         Text(text)
-            .font(.system(size: 9, weight: .semibold))
-            .foregroundStyle(tint.opacity(0.9))
+            .font(.system(size: widget == nil ? 9 : 11, weight: .semibold))
+            .foregroundStyle(widget?.secondary ?? tint.opacity(0.9))
             .lineLimit(1)
             .padding(.horizontal, 5)
             .padding(.vertical, 1.5)
-            .background(tint.opacity(0.14), in: Capsule(style: .continuous))
+            .background(widget?.raised ?? tint.opacity(0.14), in: RoundedRectangle(cornerRadius: widget == nil ? 20 : 7))
     }
 }
 
@@ -191,6 +192,7 @@ private struct NotchAgentChip: View {
 /// The share keeps its meaning at every width. A reset countdown uses spare
 /// room, otherwise its full date remains in the row's tooltip.
 private struct NotchAgentLimitReading: View {
+    @Environment(\.beaconWidget) private var widget
     let title: String
     let share: String
     let countdown: String?
@@ -203,8 +205,8 @@ private struct NotchAgentLimitReading: View {
                 if let countdown {
                     Label(countdown, systemImage: "arrow.clockwise")
                         .labelStyle(NotchAgentInlineLabel())
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: widget == nil ? 9.5 : 11))
+                        .foregroundStyle(widget?.secondary ?? .secondary)
                         .fixedSize()
                         .accessibilityIdentifier("notch.agentLimitCountdown")
                 }
@@ -221,14 +223,14 @@ private struct NotchAgentLimitReading: View {
 
     private var heading: some View {
         Text(title)
-            .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(.white.opacity(0.85))
+            .font(.system(size: widget == nil ? 10 : 13, weight: .medium))
+            .foregroundStyle(widget?.foreground ?? .white.opacity(0.85))
             .lineLimit(1)
     }
 
     private var reading: some View {
         Text(share)
-            .font(.system(size: 12, weight: .semibold, design: .rounded))
+            .font(.system(size: widget == nil ? 12 : 13, weight: .semibold, design: .rounded))
             .monospacedDigit()
             .foregroundStyle(tint)
             .fixedSize()
@@ -251,6 +253,7 @@ private struct NotchAgentAccount {
 }
 
 private struct NotchAgentLimitsCard: View {
+    @Environment(\.beaconWidget) private var widget
     let provider: AgentProvider
     let snapshot: AgentUsageSnapshot
     let now: Date
@@ -377,7 +380,8 @@ private struct NotchAgentLimitsCard: View {
     /// what is left or used, as chosen, and when the window renews.
     private func row(_ window: AgentLimitWindow) -> some View {
         let pace = AgentLimitSupport.pace(for: window, now: now)
-        let tint = agentLimitTint(provider, usedFraction: window.usedFraction)
+        let tint = window.usedFraction < 0.8 ? widget?.accent ?? provider.tint
+            : agentLimitTint(provider, usedFraction: window.usedFraction)
         let remaining = display == .remaining
         let fraction = remaining ? window.remainingFraction : window.usedFraction
         let reset = AgentLimitSupport.displayedReset(window, now: now).map {
@@ -386,7 +390,7 @@ private struct NotchAgentLimitsCard: View {
         return VStack(alignment: .leading, spacing: 2) {
             NotchAgentLimitReading(title: label(window),
                                   share: NotchAgentSupport.limitShare(window, display: display, text: text),
-                                  countdown: reset, tint: tint == provider.tint ? Color.white : tint)
+                                  countdown: reset, tint: widget == nil && tint == provider.tint ? Color.white : tint)
             NotchAgentMeter(value: fraction, pace: pace.map { remaining ? 1 - $0.elapsed : $0.elapsed },
                             tint: tint, height: 4)
         }

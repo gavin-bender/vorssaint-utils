@@ -394,7 +394,6 @@ private struct NotchMixerOptions: View {
             .padding(.trailing, 4)
             .padding(.bottom, 4)
         }
-        .scrollIndicators(.automatic)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 

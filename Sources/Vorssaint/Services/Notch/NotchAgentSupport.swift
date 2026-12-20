@@ -360,9 +360,14 @@ enum NotchAgentSupport {
         return provider == .claude && age >= AgentClaudeAppUsage.freshness
     }
 
-    static func contentHeight(_ rows: [[NotchAgentTile]]) -> CGFloat {
+    static func rowHeight(_ row: [NotchAgentTile], widget: Bool) -> CGFloat {
+        height(of: row) + (widget ? 16 : 0)
+    }
+
+    static func contentHeight(_ rows: [[NotchAgentTile]], widget: Bool = false) -> CGFloat {
         guard !rows.isEmpty else { return 0 }
-        return rows.map(height).reduce(0, +) + spacing * CGFloat(rows.count - 1)
+        let gap: CGFloat = widget ? 12 : spacing
+        return rows.reduce(0) { $0 + rowHeight($1, widget: widget) } + gap * CGFloat(rows.count - 1)
     }
 }
 

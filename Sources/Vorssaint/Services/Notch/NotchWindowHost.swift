@@ -97,11 +97,16 @@ final class NotchWindowHost: NSObject, CAAnimationDelegate {
             guard let self else { return nil }
             return self.currentGeometry.cameraCenterX - self.panel.frame.minX - self.canvas.convert(CGPoint.zero, to: nil).x
         }
-        canvas.setSilhouette(floatingGap: geometry.floatingGap, isCircular: geometry.isNativeSatellite)
+        applySilhouette(geometry)
         canvas.layoutSubtreeIfNeeded()
         appliedFrame = panel.frame
         overlaySpace?.add(panel)
         panel.visibilityDidChange = { [weak self] in self?.syncMissionControlMonitoring() }
+    }
+
+    private func applySilhouette(_ geometry: NotchGeometry) {
+        if panel.hasShadow != geometry.isWorkspaceWidget { panel.hasShadow = geometry.isWorkspaceWidget }
+        canvas.setSilhouette(geometry)
     }
 
     /// Whether leaving content is fading out with the shape rather than hidden at once.
@@ -272,7 +277,7 @@ final class NotchWindowHost: NSObject, CAAnimationDelegate {
                 || (geometry.cameraCenterX < geometry.screen.midX) != (currentGeometry.cameraCenterX < geometry.screen.midX))
         // A relocation installs the new silhouette only after the old window is offscreen.
         if !nativeRelocation {
-            canvas.setSilhouette(floatingGap: geometry.floatingGap, isCircular: geometry.isNativeSatellite)
+            applySilhouette(geometry)
         }
         hidesWhenSettled = hideWhenSettled
         if relocationHidden { panel.holdsWave = !hideWhenSettled }
@@ -354,7 +359,7 @@ final class NotchWindowHost: NSObject, CAAnimationDelegate {
         // reveal at the screen edge, even when reopening at that same size.
         let previousWidth = revealing ? geometry.collapsed.width : canvas.bounds.width
         let previousPath = revealing
-            ? NotchShape(attached: true, radius: 0, floatingGap: geometry.floatingGap)
+            ? NotchShape.island(height: 0, geometry: geometry)
                 .path(in: CGRect(x: 0, y: 0, width: previousWidth, height: 0)).cgPath
             : canvas.visiblePath
         let sameScreen = geometry.screen == currentGeometry.screen
@@ -371,7 +376,7 @@ final class NotchWindowHost: NSObject, CAAnimationDelegate {
         guard canAnimate, sameScreen || revealing, let previousPath else {
             let firstSatellite = geometry.isNativeSatellite && !isPresented && !hideWhenSettled
             let restage = nativeRelocation && !relocationHidden && !hideWhenSettled && orderOutForRelocation()
-            canvas.setSilhouette(floatingGap: geometry.floatingGap, isCircular: geometry.isNativeSatellite)
+            applySilhouette(geometry)
             settle()
             if motionAllowed && (firstSatellite || restage) { canvas.animateNativeIslandArrival() }
             if restage { orderFrontForRelocation() }
@@ -526,6 +531,7 @@ final class NotchWindowHost: NSObject, CAAnimationDelegate {
             restoresKeyAfterFrameChange = false
         }
         canvas.layer?.removeAnimation(forKey: "hostedIslandFade")
+        if panel.hasShadow { panel.invalidateShadow() }
         runSettledActions()
     }
 
@@ -1304,8 +1310,12 @@ private final class NotchCanvas: NSView {
     }
 
     /// A detached shape has a closed outline rather than hanging from the screen edge.
-    func setSilhouette(floatingGap gap: CGFloat?, isCircular: Bool) {
-        guard floatingGap != gap || self.isCircular != isCircular else { return }
+    func setSilhouette(_ geometry: NotchGeometry) {
+        let gap = geometry.floatingGap, isCircular = geometry.isNativeSatellite
+        guard floatingGap != gap || self.isCircular != isCircular
+            || backdropPresentation.isWorkspaceWidget != geometry.isWorkspaceWidget else { return }
+        backdropPresentation.isWorkspaceWidget = geometry.isWorkspaceWidget
+        updateCanvasBlack()
         floatingGap = gap
         self.isCircular = isCircular
         stopMotion()
@@ -1504,7 +1514,8 @@ private final class NotchCanvas: NSView {
     func silhouettePath(for size: CGSize, offset: CGFloat = 0) -> CGPath {
         var translation = CGAffineTransform(translationX: islandX(size) + offset - silhouette.frame.minX, y: 0)
         let path = NotchShape(attached: true, radius: NotchLayout.surfaceRadius(height: size.height),
-                              floatingGap: floatingGap, isCircular: isCircular)
+                              floatingGap: floatingGap, isCircular: isCircular,
+                              isWorkspaceWidget: backdropPresentation.isWorkspaceWidget)
             .path(in: CGRect(origin: .zero, size: size)).cgPath
         return path.copy(using: &translation) ?? path
     }
@@ -1592,7 +1603,8 @@ private final class NotchCanvas: NSView {
     /// frame as it began to open or settled after closing. Under glass the
     /// fill gives way as the backdrop's resting black does.
     func updateCanvasBlack() {
-        let alpha = usesGlass ? CGFloat(backdropPresentation.restingBlack) : 1
+        // The popover material must see the desktop even when island glass is disabled.
+        let alpha: CGFloat = backdropPresentation.isWorkspaceWidget ? 0 : (usesGlass ? CGFloat(backdropPresentation.restingBlack) : 1)
         let color = NSColor.black.withAlphaComponent(alpha).cgColor
         guard layer?.backgroundColor != color else { return }
         CATransaction.begin()

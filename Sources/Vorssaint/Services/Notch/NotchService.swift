@@ -207,6 +207,22 @@ final class NotchService: ObservableObject {
     private var captureClosesOnCollapse = false
     private var inside = false
     private var yieldingToSearch = false
+    #if BEACON
+    private let barPublisher = BeaconBarPublisher()
+    private var barDismissal = BeaconBarDismissal()
+    private var barPressNumber: UInt32 {
+        CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
+    }
+    #endif
+
+    private func barDrop(_ id: CGDirectDisplayID?) -> CGFloat? {
+        #if BEACON
+        if let id { return barPublisher.drops[id] }
+        #endif
+        return nil
+    }
+
+    private var usesBar: Bool { !geometry.isNotched && barDrop(displayID) != nil }
 
     /// Temporarily withdraw the presentation, not its services. Timers,
     /// downloads, music and other activity keep their own lifetimes.
@@ -214,6 +230,9 @@ final class NotchService: ObservableObject {
         if active {
             guard !yieldingToSearch else { return }
             yieldingToSearch = true
+            #if BEACON
+            barPublisher.clear()
+            #endif
             stopNativeIslandMonitoring()
             hoverWork?.cancel()
             hoverWork = nil
@@ -939,7 +958,7 @@ final class NotchService: ObservableObject {
         return NotchAgentSupport.contentHeight(NotchAgentSupport.rows(
             NotchAgentSupport.tiles(cards: NotchAgentSupport.cards(), providers: providers, codexAccounts: accounts,
                                     claudeAccount: claudeAccount),
-            width: width))
+            width: width), widget: geometry.isWorkspaceWidget)
     }
     var expandedGeometry: NotchGeometry {
         var result = geometry
@@ -955,6 +974,7 @@ final class NotchService: ObservableObject {
         if !showingSections, !showingAppPanel, selectedMetric == nil, !modules.isEmpty {
             result.pageContentWidth = NotchLayout.naturalContentWidth(selected, controls: homeControls,
                                                                       within: geometry.contentWidth)
+            result.fitWidgetPage(selected)
         } else {
             result.sectionsButtonInRow = false
         }
@@ -1337,6 +1357,9 @@ final class NotchService: ObservableObject {
     }
 
     private func tearDownPresentation() {
+        #if BEACON
+        barPublisher.clear()
+        #endif
         cancelRelocation()
         screenRefreshWork?.cancel(); screenRefreshWork = nil
         stopAppFullscreenMonitoring()
@@ -2686,6 +2709,9 @@ final class NotchService: ObservableObject {
 
     func refreshPresentation(animated: Bool = true, transitionContent: NotchContentTransition = .none,
                              revealFromSearch: Bool = false) {
+        #if BEACON
+        defer { publishBarActivity() }
+        #endif
         syncNativeIslandMonitoring()
         guard !yieldingToSearch else {
             windowHost?.hide(animated: false)
@@ -2745,12 +2771,13 @@ final class NotchService: ObservableObject {
         }
         let open = expanded || peeking || notice != nil || dragPlaceholder || captureControls != nil
         let canRest = !hidesEmptyIsland && !hiddenAtRestInFullscreen && (geometry.isNotched || geometry.compactSideRoom != nil)
-        guard !hiddenUntilHover, !hidesForCapture, open || canRest else {
+        let barOwnsRest = usesBar && !expanded && !peeking && !noticeExpanded && !dragPlaceholder && captureControls == nil
+        guard !barOwnsRest, !hiddenUntilHover, !hidesForCapture, open || canRest else {
             // Hiding ends the hold so an old song cannot come back over the next one.
             // Keep the already-captured departing strip until its fade is done.
             presentedMusic = nil
             if heldMusic != nil { heldMusic = nil }
-            windowHost?.hide(animated: animated && !hidesForCapture, transitionContent: contentTransition)
+            windowHost?.hide(animated: animated && !barOwnsRest && !hidesForCapture, transitionContent: contentTransition)
             removeScreenEdgeClickMonitors()
             return
         }
@@ -2770,7 +2797,8 @@ final class NotchService: ObservableObject {
         // Preferences can change computed dimensions without publishing a
         // service property. Update SwiftUI's layout along with the native host.
         if let windowHost, windowHost.targetSize != size { objectWillChange.send() }
-        windowHost?.setOutline(enabled: !fullscreenCompact && UserDefaults.standard.bool(forKey: DefaultsKey.notchOutlineEnabled),
+        windowHost?.setOutline(enabled: !presented.isWorkspaceWidget && !fullscreenCompact
+                                && UserDefaults.standard.bool(forKey: DefaultsKey.notchOutlineEnabled),
                                color: compactActivityIsVisible && compactActivity == .timer ? .systemOrange : .white)
         // Something else took the place the stand-in was headed for, as music
         // arriving while the island closes: it goes now rather than stand
@@ -2790,7 +2818,7 @@ final class NotchService: ObservableObject {
                                 && (AppInfo.isHostedByOmniWM
                                     || (UserDefaults.standard.bool(forKey: DefaultsKey.notchHideUntilHover)
                                         && UserDefaults.standard.bool(forKey: DefaultsKey.notchOpenOnHover)))),
-                            usesGlass: !fullscreenCompact && usesGlassSurface,
+                            usesGlass: !presented.isWorkspaceWidget && !fullscreenCompact && usesGlassSurface,
                             steady: fitsInPlace)
         // The selector lives in a separate full-screen panel. A floating
         // capsule may sit below the display edge, so publish the island's
@@ -2849,7 +2877,7 @@ final class NotchService: ObservableObject {
             hoverWork?.cancel(); hoverWork = nil
             removeHoverExitMonitors()
         }
-        guard running, !suspended, !yieldingToSearch, watchesHiddenHover, windowHost != nil else {
+        guard !usesBar, running, !suspended, !yieldingToSearch, watchesHiddenHover, windowHost != nil else {
             removeHiddenHoverMonitors()
             return
         }
@@ -3266,7 +3294,7 @@ final class NotchService: ObservableObject {
         for screen in screens {
             let id = screen.notchDisplayID
             var base: NotchGeometry?
-            if id != displayID || id == mirrorHeldForArrival, !hidesAtRest, !fullscreenDisplays.contains(id) {
+            if barDrop(id) == nil, id != displayID || id == mirrorHeldForArrival, !hidesAtRest, !fullscreenDisplays.contains(id) {
                 var geometry = baseGeometry(for: screen)
                 geometry.compactSideRoom = mirrorSideRoom(on: screen, geometry: geometry)
                 // A simulated island needs the menus' room at rest, as the island does.
@@ -3382,14 +3410,20 @@ final class NotchService: ObservableObject {
 
     /// A click on a copy brings the island to its display, open, closing it
     /// on the display it was open on.
-    private func bringIsland(to id: CGDirectDisplayID) {
+    private func bringIsland(to id: CGDirectDisplayID, fromBar: Bool = false) {
         guard running, !suspended, showsOnAllDisplays, id != displayID else { return }
         if expanded || peeking { collapse() }
         windowHost?.whenSettled { [weak self] in
             guard let self, self.running, !self.suspended, self.canFollowPointer,
                   let screen = NSScreen.screens.first(where: { $0.notchDisplayID == id }) else { return }
             self.move(to: screen)
-            if self.compactActivity == .calendar { self.openCountdownEvent() } else { self.open() }
+            if self.compactActivity == .calendar {
+                self.openCountdownEvent()
+            } else if fromBar, let activity = self.compactActivity {
+                self.openActivity(activity.module)
+            } else {
+                self.open()
+            }
         }
     }
 
@@ -3550,7 +3584,8 @@ final class NotchService: ObservableObject {
     }
 
     private func syncMenuSpaceMonitoring() {
-        guard !hiddenInFullscreen else { stopMenuSpaceMonitoring(); return }
+        // The host's center lane already resolves collisions with menus.
+        guard !usesBar, !hiddenInFullscreen else { stopMenuSpaceMonitoring(); return }
         // The explicit cover-menus choice also keeps a simulated island at
         // rest. Otherwise its visibility follows AX menu measurements, which
         // can change just because focus moves to another app or display.
@@ -3654,7 +3689,14 @@ final class NotchService: ObservableObject {
     private static let hasLid = BrightnessService.lidClosed() != nil
 
     private var displayPreference: NotchDisplay {
-        NotchDisplay(rawValue: UserDefaults.standard.string(forKey: DefaultsKey.notchDisplay) ?? "") ?? .automatic
+        let selected = NotchDisplay(rawValue: UserDefaults.standard.string(forKey: DefaultsKey.notchDisplay) ?? "") ?? .automatic
+        // Automatic keeps the built-in island and makes the bar usable on
+        // flat displays. Explicit display choices continue to take precedence.
+        #if BEACON
+        return selected.hosted(hasBar: !barPublisher.drops.isEmpty, screens: NSScreen.screens.count)
+        #else
+        return selected
+        #endif
     }
 
     /// The displays as the choice of display reads them: which are built in,
@@ -3771,6 +3813,7 @@ final class NotchService: ObservableObject {
                              outline: UserDefaults.standard.bool(forKey: DefaultsKey.notchOutlineEnabled),
                              barEdge: 1 / max(1, screen.backingScaleFactor),
                              cameraPill: screen.beaconCameraPill)
+            .belowWorkspaceBar(drop: barDrop(screen.notchDisplayID))
     }
 
     private func updateFullscreenVisibility(displayID: CGDirectDisplayID) {
@@ -4088,6 +4131,12 @@ final class NotchService: ObservableObject {
               !mirrors.values.contains(where: { $0.model.shown && $0.host.contains(NSEvent.mouseLocation) }),
               (NSApp.delegate as? AppDelegate)?.isOverStatusItem(NSEvent.mouseLocation) != true,
               !AssistiveKeyboard.ownsCocoaPoint(NSEvent.mouseLocation) else { return }
+        #if BEACON
+        if expanded, usesBar, let displayID, NSEvent.pressedMouseButtons & 1 != 0,
+           NSEvent.mouseLocation.y >= geometry.screen.maxY - geometry.floatingDrop {
+            barDismissal.record(display: displayID, number: barPressNumber)
+        }
+        #endif
         if showsCapturePreview { captureDismiss?() } else { collapse() }
     }
 
@@ -4217,6 +4266,16 @@ final class NotchService: ObservableObject {
         }
         if modules.contains(.music) {
             let music = NotchMusicService.shared
+            #if BEACON
+            // Artwork often arrives after the playback and title updates.
+            music.$playback.map { [$0?.track.title, $0?.track.artist] }.removeDuplicates()
+                .combineLatest(music.$artwork)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in
+                    guard let self, !self.barPublisher.drops.isEmpty else { return }
+                    self.publishBarActivity()
+                }.store(in: &subscriptions)
+            #endif
             music.$playback.combineLatest(music.$artwork, music.$artworkTint)
                 .sink { [weak self] playback, artwork, tint in
                     // Metadata can arrive before the refresh that brings the strip
@@ -5402,3 +5461,72 @@ extension NSScreen {
         (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
     }
 }
+
+#if BEACON
+extension NotchService {
+    private var barDisplays: [UInt32] {
+        guard running, !suspended, !yieldingToSearch, windowHost != nil, captureControls == nil,
+              !dragPlaceholder, !barPublisher.drops.isEmpty else { return [] }
+        return NSScreen.screens.compactMap { screen in
+            let id = screen.notchDisplayID
+            guard screen.safeAreaInsets.top <= 0, barDrop(id) != nil,
+                  id == displayID || showsOnAllDisplays, !fullscreenDisplays.contains(id),
+                  id != displayID || !hiddenInFullscreen else { return nil }
+            return id
+        }
+    }
+
+    func publishBarActivity() {
+        let displays = barDisplays
+        guard !displays.isEmpty, !NotchSupport.hidesUntilHover() || NotchSupport.hiddenShowsActivity() else {
+            barPublisher.clear()
+            return
+        }
+        // Only the active display owns transient notices. Never mirror a
+        // notification onto a different monitor.
+        let owner = displayID.flatMap { displays.contains($0) ? $0 : nil }
+        let notice = NotchSupport.hidesNoticesUntilHover() ? nil : notice
+        if let owner, let notice {
+            barPublisher.publish(self, displays: [owner], notice: notice, expandedDisplay: expanded ? owner : nil)
+        } else {
+            barPublisher.publish(self, displays: displays, notice: nil, expandedDisplay: expanded ? owner : nil)
+        }
+    }
+
+    func barCommand(_ payload: String) {
+        guard AppInfo.isHostedByOmniWM, CommandLine.arguments.contains("--bar-activities") else { return }
+        let fields = payload.split(separator: " ").map(String.init)
+        guard fields.count >= 2, let id = UInt32(fields[0]) else { return }
+        let argument = fields.count == 3 ? fields[2] : ""
+        if fields[1] == "bar", let drop = Int(argument), (0...4096).contains(drop) {
+            guard drop == 0 || NSScreen.screens.contains(where: { $0.notchDisplayID == id && $0.safeAreaInsets.top <= 0 })
+                else { return }
+            barPublisher.register(id, drop: drop)
+            if running { syncWithPreferences() }
+            return
+        }
+        guard barDisplays.contains(id) else { return }
+        switch fields[1] {
+        case "select":
+            if let choice = compactActivities.first(where: { $0.rawValue.lowercased() == argument }) {
+                selectCompactActivity(choice)
+            } else if let pair = compactActivityCombinations.first(where: { $0.id.lowercased() == argument }) {
+                selectCompactCombination(pair)
+            }
+        case "metric":
+            guard compactActivity == .agents else { return }
+            guard ["session", "weekly", "elapsed", "tokens", "cost"].contains(argument) else { return }
+            UserDefaults.standard.set(argument, forKey: BeaconBarActivity.metricKey)
+            publishBarActivity()
+        case "open":
+            if barDismissal.consume(display: id, number: barPressNumber) { return }
+            if displayID != id { bringIsland(to: id, fromBar: true) }
+            else if expanded { collapse() }
+            else if let notice { activateNotice(notice) }
+            else if compactActivity == .calendar { openCountdownEvent() }
+            else if let activity = compactActivity { openActivity(activity.module) }
+        default: break
+        }
+    }
+}
+#endif

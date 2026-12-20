@@ -10,6 +10,7 @@ import SwiftUI
 /// resting position shows where it is and that more rows follow. Rows that
 /// have stepped away keep their place for the motion but take no clicks.
 struct NotchSectionsView: View {
+    @Environment(\.beaconWidget) private var widget
     @ObservedObject var service: NotchService
     @ObservedObject private var l10n = L10n.shared
     @Environment(\.colorSchemeContrast) private var contrast
@@ -100,12 +101,12 @@ struct NotchSectionsView: View {
     private func tile(_ module: NotchModule, visible: Bool) -> some View {
         let highlighted = service.highlightedSection == module
         let current = service.selected == module
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: widget == nil ? 16 : 12, style: .continuous)
         return Button { service.select(module) } label: {
             VStack(spacing: 6) {
                 Image(systemName: module.symbol)
                     .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(tint(for: module))
+                    .foregroundStyle(widget.map { current || highlighted ? $0.accent : $0.foreground } ?? tint(for: module))
                     .frame(width: 25, height: 25)
                 Text(module.title(l10n.language))
                     .font(.system(size: 11, weight: .medium))
@@ -120,9 +121,10 @@ struct NotchSectionsView: View {
             .padding(.horizontal, 6)
             .frame(maxWidth: .infinity)
             .frame(height: NotchLayout.sectionTileHeight)
-            .background(.white.opacity(highlighted ? 0.12 : 0.045), in: shape)
+            .background(widget.map { highlighted ? $0.raised : $0.surface } ?? .white.opacity(highlighted ? 0.12 : 0.045), in: shape)
             .overlay {
-                shape.strokeBorder(.white.opacity(highlighted ? 0.55 : contrast == .increased ? 0.4 : 0.04), lineWidth: 1)
+                shape.strokeBorder(widget.map { highlighted ? $0.accent : $0.foreground.opacity(contrast == .increased ? 0.5 : 0) }
+                                  ?? .white.opacity(highlighted ? 0.55 : contrast == .increased ? 0.4 : 0.04), lineWidth: 1)
             }
             .overlay(alignment: .topTrailing) {
                 if current {

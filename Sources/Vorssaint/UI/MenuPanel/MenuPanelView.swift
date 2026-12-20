@@ -2490,7 +2490,7 @@ private struct OverlayScrollView<Content: View>: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
-        scroll.hasVerticalScroller = true
+        scroll.hasVerticalScroller = context.environment.beaconWidget == nil
         scroll.hasHorizontalScroller = false
         scroll.scrollerStyle = .overlay
         scroll.autohidesScrollers = true
@@ -2513,6 +2513,8 @@ private struct OverlayScrollView<Content: View>: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
+        let showsScroller = context.environment.beaconWidget == nil
+        if scroll.hasVerticalScroller != showsScroller { scroll.hasVerticalScroller = showsScroller }
         scroll.scrollerStyle = .overlay
         guard let host = context.coordinator.host else { return }
         host.rootView = content

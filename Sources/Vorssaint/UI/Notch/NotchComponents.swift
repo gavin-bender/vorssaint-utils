@@ -142,6 +142,7 @@ extension AnyTransition {
 }
 
 struct NotchIconButton: View {
+    @Environment(\.beaconWidget) private var widget
     @ObservedObject private var beaconTheme = BeaconTheme.shared
     let symbol: String
     let title: String
@@ -153,12 +154,13 @@ struct NotchIconButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(selected ? beaconTheme.palette?.dark.accentColor ?? .white : .white.opacity(0.55))
+                .foregroundStyle(selected ? beaconTheme.palette?.dark.accentColor ?? .white : widget?.foreground ?? .white.opacity(0.55))
                 .contentTransition(.symbolEffect(.replace))
                 .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: symbol)
                 .frame(width: 28, height: 28)
-                .background(.white.opacity(selected ? 0.12 : 0),
-                            in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .background(widget.map { selected ? $0.accent.opacity(0.16) : $0.raised }
+                            ?? .white.opacity(selected ? 0.12 : 0),
+                            in: RoundedRectangle(cornerRadius: widget == nil ? 9 : 7, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(NotchButtonStyle(cornerRadius: 9))
@@ -231,6 +233,7 @@ extension NotchEmptyView where Actions == EmptyView {
 /// An empty page's next step, as a word on a pill. The step the page leads
 /// to is filled, and any other stays plain beside it.
 struct NotchPillButton: View {
+    @Environment(\.beaconWidget) private var widget
     let title: String
     var prominent = false
     let action: () -> Void
@@ -239,11 +242,12 @@ struct NotchPillButton: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 12, weight: prominent ? .semibold : .medium))
-                .foregroundStyle(.white.opacity(prominent ? 1 : 0.7))
+                .foregroundStyle(widget.map { prominent ? $0.accent : $0.foreground } ?? .white.opacity(prominent ? 1 : 0.7))
                 .lineLimit(1)
                 .padding(.horizontal, 14)
                 .frame(height: 28)
-                .background(.white.opacity(prominent ? 0.14 : 0), in: Capsule())
+                .background(widget?.raised ?? .white.opacity(prominent ? 0.14 : 0),
+                            in: RoundedRectangle(cornerRadius: widget == nil ? 14 : 7))
                 .contentShape(Capsule())
         }
         .buttonStyle(NotchButtonStyle(cornerRadius: 14))
@@ -484,6 +488,7 @@ struct NotchBandRow<Leading: View, Trailing: View>: View {
 /// this in canvas coordinates avoids scaling the glass's corners independently.
 final class NotchBackdropPresentation: ObservableObject {
     @Published var contour = Path()
+    @Published var isWorkspaceWidget = false
     @Published var usesGlass = false
     /// The camera strip's height in points, which the translucent background
     /// keeps black at every island height.
@@ -532,9 +537,85 @@ struct NotchWindowBackground: View {
     @AppStorage(DefaultsKey.notchTranslucentBackground) private var translucent = false
 
     var body: some View {
-        NotchSurfaceBackground(presentation: presentation, glass: glass, translucent: translucent)
+        if presentation.isWorkspaceWidget {
+            WorkspaceWidgetBackground(presentation: presentation)
+        } else {
+            NotchSurfaceBackground(presentation: presentation, glass: glass, translucent: translucent)
+        }
     }
 }
+
+/// Match OmniWM's ShellChromeView. Let the native glass draw its own rim and
+/// sample the desktop only inside the moving panel, not the full animation stage.
+private struct WorkspaceWidgetBackground: View {
+    @ObservedObject var presentation: NotchBackdropPresentation
+
+    var body: some View {
+        let box = presentation.contour.boundingRect
+        Color.clear.overlay(alignment: .topLeading) {
+            if !box.isEmpty {
+                WorkspaceWidgetMaterial(size: box.size, cornerRadius: NotchGeometry.widgetRadius)
+                    .offset(x: box.minX, y: box.minY)
+            }
+        }
+    }
+}
+
+/// Give each floating control its own piece of the same glass as the panel.
+struct WorkspaceWidgetMaterial: View {
+    let size: CGSize
+    let cornerRadius: CGFloat
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var radius: CGFloat { min(cornerRadius, size.width / 2, size.height / 2) }
+
+    var body: some View {
+        Group {
+            if reduceTransparency {
+                RoundedRectangle(cornerRadius: radius).fill(Color(nsColor: .windowBackgroundColor))
+            } else {
+                material
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var material: some View {
+#if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            WorkspaceWidgetGlass(radius: radius)
+        } else {
+            popover
+        }
+#else
+        popover
+#endif
+    }
+
+    private var popover: some View {
+        let path = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: radius)
+        return NotchTranslucentMaterial(contour: path.cgPath, material: .popover)
+    }
+}
+
+#if compiler(>=6.2)
+@available(macOS 26, *)
+private struct WorkspaceWidgetGlass: NSViewRepresentable {
+    let radius: CGFloat
+
+    func makeNSView(context: Context) -> NSGlassEffectView {
+        let view = NSGlassEffectView()
+        view.style = .regular
+        return view
+    }
+
+    func updateNSView(_ view: NSGlassEffectView, context: Context) {
+        view.cornerRadius = radius
+    }
+}
+#endif
 
 /// Keep the upper content dark and open the lower surface into a refractive lip.
 struct NotchSurfaceBackground: View {
@@ -663,10 +744,11 @@ extension NotchSurfaceBackground {
 /// so the mask follows the island's contour as it animates.
 private struct NotchTranslucentMaterial: NSViewRepresentable {
     let contour: CGPath
+    var material: NSVisualEffectView.Material = .hudWindow
 
     func makeNSView(context: Context) -> NotchTranslucentView {
         let view = NotchTranslucentView()
-        view.material = .hudWindow
+        view.material = material
         view.blendingMode = .behindWindow
         view.state = .active
         view.appearance = NSAppearance(named: .darkAqua)
@@ -718,11 +800,15 @@ struct NotchControlSurface: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.notchGlassSurface) private var glassSurface
+    @Environment(\.beaconWidget) private var widget
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: widget == nil ? cornerRadius : 12, style: .continuous)
         Group {
-            if glassSurface {
+            if let widget {
+                content.background(widget.surface, in: shape)
+                    .overlay { shape.strokeBorder(selected ? widget.accent : .clear, lineWidth: 1).allowsHitTesting(false) }
+            } else if glassSurface {
                 content
                     .background(.white.opacity(selected ? 0.11 : 0.045), in: shape)
                     .overlay {
@@ -812,6 +898,7 @@ struct NotchBandBackButton: View {
 /// What a menu in the island's top row reads: its current choice, cut to the
 /// room its side leaves, with the chevron that says a list opens from it.
 struct NotchBandMenuLabel: View {
+    @Environment(\.beaconWidget) private var widget
     let title: String
     var symbol: String? = nil
     var truncation: Text.TruncationMode = .tail
@@ -825,9 +912,10 @@ struct NotchBandMenuLabel: View {
             Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
         }
         .font(.system(size: 12, weight: .medium))
-        .foregroundStyle(.white.opacity(0.85))
+        .foregroundStyle(widget?.foreground ?? .white.opacity(0.85))
         .padding(.horizontal, 7)
         .frame(height: 28)
+        .background(widget?.raised ?? .clear, in: RoundedRectangle(cornerRadius: 7))
         .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }

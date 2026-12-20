@@ -138,6 +138,11 @@ struct ShelfTilesView: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
+        let hideIndicators = context.environment.beaconWidget != nil
+        if let view = scroll as? ResizingScrollView, view.hideIndicators != hideIndicators {
+            view.hideIndicators = hideIndicators
+            context.coordinator.lastRebuiltContentSize = nil
+        }
         Self.rebuildTiles(scroll: scroll, items: items, selection: selection, expandedBatches: expandedBatches,
                           pinnedIDs: pinnedIDs, revealID: revealID, revealSerial: revealSerial, coordinator: context.coordinator)
     }
@@ -229,7 +234,8 @@ struct ShelfTilesView: NSViewRepresentable {
             let size = ShelfTileLayout.sidewaysDocumentSize(itemCount: items.count, rows: rows,
                                                              visibleSize: scroll.contentSize, tileSize: tile,
                                                              spacing: spacing, inset: inset)
-            scroll.hasHorizontalScroller = size.width > scroll.contentSize.width + 1
+            scroll.hasHorizontalScroller = (scroll as? ResizingScrollView)?.hideIndicators != true
+                && size.width > scroll.contentSize.width + 1
             document.frame = NSRect(origin: .zero, size: size)
         } else {
             let contentHeight = inset * 2 + CGFloat(rows) * tile.height + CGFloat(max(0, rows - 1)) * spacing
@@ -292,6 +298,7 @@ struct ShelfTilesView: NSViewRepresentable {
     }
 
     private final class ResizingScrollView: NSScrollView {
+        var hideIndicators = false
         var sizeChanged: (() -> Void)?
 
         override func setFrameSize(_ newSize: NSSize) {

@@ -20,6 +20,12 @@ Hover over the camera or click the island to open its controls. The Command Bar 
 
 In **Vorssaint settings**, select **Dynamic Island** to configure the pages, controls, gestures, activities and companion. Controls, music, mixer, clipboard, captures, files, system, tools, camera, scratchpad, downloads, timer, watch, calendar, notifications and agent usage are available. Calendar, notification reading, download tracking, accessory monitoring, agent history, live audio analysis and lock-screen display stay opt-in. Some features need additional macOS permissions. The Now Playing adapter is included. The privileged fan helper remains outside this build.
 
+### Live activities on a display without a camera cutout
+
+When hosted by OmniWM Dev, a full-width top workspace bar on a display without a cutout shows the running activity in its center lane. It gives up detail when the bar fills and takes no room while idle. Click to open the existing Dynamic Island page directly below the bar. The pages keep their usual wide layout and respect custom island sizes. Longer lists scroll without visible scroll bars. The panel and its floating buttons share the same frosted glass. The icons, playback controls and sliders follow the active shell theme. The built-in display keeps its island styling. Click again to collapse. Right-click the bar reading to choose an activity, a supported pair, or the AI metric to display. The bar initially shows the most depleted available session or weekly allowance, falling back to elapsed time. Its selection is independent of the camera display.
+
+Automatic display selection keeps both the physical island and the external bar available. Explicit display selections still apply. Turning off the bar or moving it away from the top restores Beacon’s standalone presentation on that screen. Existing activity and privacy settings still control which readings are available.
+
 ## Development
 
 On the build host, run `./build.sh --beacon` in the checkout. It stages `build/stage.noindex/Beacon.app` without installing the app or creating a signing identity. To run the focused tests, use `./build.sh --test-suite=command-bar --test-suite=notch --test-suite=features --test-suite=agents --test-suite=emoji --test-suite=pointer-input --test-suite=preferences`. The notch suite includes the music tests. Pass `--trace-layout` to Beacon to print window and camera geometry to stdout for display diagnostics. Search terms are excluded.

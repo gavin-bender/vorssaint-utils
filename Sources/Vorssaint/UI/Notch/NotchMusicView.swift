@@ -4,6 +4,7 @@
 import SwiftUI
 
 struct NotchMusicView: View {
+    @Environment(\.beaconWidget) private var widget
     let size: CGSize
     /// Room lyrics or the queue may add below the player.
     let extrasHeight: CGFloat
@@ -22,7 +23,7 @@ struct NotchMusicView: View {
     private var text: RadialMenuFeatureStrings { FeatureStrings.radialMenu(l10n.language) }
     /// The cover's own colour, used for the moving parts that belong to this
     /// track. Neutral covers keep them white.
-    private var accent: Color { service.artworkTint?.color ?? .white }
+    private var accent: Color { widget?.accent ?? service.artworkTint?.color ?? .white }
     private var showsLyrics: Bool { lyricsEnabled && AppFeature.notchLyrics.isAvailable }
     private var showsQueue: Bool { queueEnabled && AppFeature.notchQueue.isAvailable }
     private var showsVolume: Bool { showVolume && AppFeature.mixer.isAvailable }
@@ -284,7 +285,7 @@ struct NotchMusicView: View {
                     Text(service.commandFailed ? FeatureStrings.notchMusicExtras(l10n.language).playbackFailed
                          : playback.track.artist ?? playback.track.album ?? text.mediaNowPlaying)
                         .font(.system(size: 13))
-                        .foregroundStyle(service.commandFailed ? .orange : .secondary)
+                        .foregroundStyle(service.commandFailed ? Color.orange : widget?.secondary ?? .secondary)
                         .lineLimit(1)
                 }
             } accessory: {
@@ -295,7 +296,7 @@ struct NotchMusicView: View {
                 // Quiet beside the song, as the timeline's times are. The
                 // bars rest flat while paused, so the title keeps its width.
                 NotchLiveEqualizerBars(isPlaying: playback.isPlaying, bars: 4, barWidth: 2.5, height: 15,
-                                       tint: .white.opacity(0.5))
+                                       tint: widget?.accent ?? .white.opacity(0.5))
                 if band.besideCamera { sectionsButton }
             } corner: {
                 extraButtons
@@ -387,6 +388,7 @@ struct NotchMusicView: View {
 /// faint plate the island's other toggles use, which still reads where a
 /// neutral cover leaves that colour white.
 private struct NotchMusicSideButton: View {
+    @Environment(\.beaconWidget) private var widget
     let symbol: String
     let title: String
     /// What a press does first when that is not switching, as asking for consent.
@@ -403,10 +405,11 @@ private struct NotchMusicSideButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(active ? tint : .white.opacity(isEnabled ? 0.55 : 0.3))
+                .foregroundStyle(active ? widget?.accent ?? tint : widget?.secondary ?? .white.opacity(isEnabled ? 0.55 : 0.3))
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: plate, height: plate)
-                .background(.white.opacity(active ? 0.12 : 0), in: Circle())
+                .background(widget.map { active ? $0.accent.opacity(0.16) : $0.raised }
+                            ?? .white.opacity(active ? 0.12 : 0), in: Circle())
                 .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: active)
                 .frame(width: height, height: height)
                 .contentShape(Circle())
@@ -437,6 +440,7 @@ private enum NotchPlayerApps {
 /// The output the island plays to, at the end of the player's row as on a
 /// phone's island: its glyph opens the list of outputs, and the mixer.
 private struct NotchMusicOutputButton: View {
+    @Environment(\.beaconWidget) private var widget
     @ObservedObject private var notch = NotchService.shared
     @ObservedObject private var mixer = AppVolumeMixer.shared
     @ObservedObject private var l10n = L10n.shared
@@ -460,7 +464,7 @@ private struct NotchMusicOutputButton: View {
         NotchMenuButton(title: l10n.s.mixerSystemOutputTitle, items: items, cornerRadius: 22) {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.55))
+                .foregroundStyle(widget?.secondary ?? .white.opacity(0.55))
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
@@ -474,6 +478,7 @@ private struct NotchMusicOutputButton: View {
 /// The transport as it looks with nothing playing. Every button opens the
 /// music app, since there is no player to send a command to yet.
 struct NotchMusicIdleTransport: View {
+    @Environment(\.beaconWidget) private var widget
     var compact = false
     let openTitle: String
     /// The player's row gives each button an equal place across the island.
@@ -495,7 +500,7 @@ struct NotchMusicIdleTransport: View {
         Button { NotchPreferredPlayer.open() } label: {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(widget?.foreground ?? .white)
                 .frame(width: height, height: height)
                 .contentShape(Circle())
         }
@@ -508,6 +513,7 @@ struct NotchMusicIdleTransport: View {
 }
 
 private struct NotchMusicTransport: View {
+    @Environment(\.beaconWidget) private var widget
     let playback: NotchPlayback
     /// The home card and a short player use the smaller buttons.
     var compact = false
@@ -578,11 +584,12 @@ private struct NotchMusicTransport: View {
             } else { service.requestAutomationAccess() }
         } label: {
             Image(systemName: showsPlaying ? "pause.fill" : "play.fill")
-                .font(.system(size: compact ? 22 : slot == nil ? 26 : 28, weight: .semibold))
-                .foregroundStyle(.white)
+                .font(.system(size: widget != nil ? 19 : compact ? 22 : slot == nil ? 26 : 28, weight: .semibold))
+                .foregroundStyle(widget?.accent ?? .white)
                 .contentTransition(.symbolEffect(.replace))
                 .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: showsPlaying)
                 .frame(width: height, height: height)
+                .background(widget?.raised ?? .clear, in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(NotchButtonStyle(cornerRadius: height / 2))
@@ -609,7 +616,7 @@ private struct NotchMusicTransport: View {
         Button { service.send(command, context: playback.commandContext) } label: {
             Image(systemName: symbol)
                 .font(.system(size: compact ? 16 : 19, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(widget?.foreground ?? .white)
                 .frame(width: height, height: height)
                 .contentShape(Circle())
         }

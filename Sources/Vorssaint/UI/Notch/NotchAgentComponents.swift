@@ -27,18 +27,20 @@ func agentLimitTint(_ provider: AgentProvider, usedFraction: Double) -> Color {
 
 /// A card on the AI page: the same surface as the island's system cards.
 struct NotchAgentCardChrome<Content: View>: View {
+    @Environment(\.beaconWidget) private var widget
     @ViewBuilder let content: Content
 
     var body: some View {
         content
             .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.vertical, widget == nil ? 10 : 12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .modifier(NotchControlSurface(cornerRadius: 18, interactive: false))
     }
 }
 
 struct NotchAgentCardHeader<Accessory: View>: View {
+    @Environment(\.beaconWidget) private var widget
     let title: String
     let symbol: String
     var tint: Color = .secondary
@@ -59,8 +61,8 @@ struct NotchAgentCardHeader<Accessory: View>: View {
                     .frame(width: 13)
             }
             Text(title)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.9))
+                .font(.system(size: widget == nil ? 10.5 : 14, weight: .semibold))
+                .foregroundStyle(widget?.foreground ?? .white.opacity(0.9))
                 .lineLimit(1)
             Spacer(minLength: 4)
             accessory
@@ -78,6 +80,7 @@ extension NotchAgentCardHeader where Accessory == EmptyView {
 /// A capsule meter with a tick where spending would be if it were spread
 /// evenly across the window: a fill past the tick is ahead of pace.
 struct NotchAgentMeter: View {
+    @Environment(\.beaconWidget) private var widget
     let value: Double
     var pace: Double?
     var tint: Color = .white
@@ -88,7 +91,7 @@ struct NotchAgentMeter: View {
         let fraction = value.isFinite ? min(1, max(0, value)) : 0
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
-                Capsule(style: .continuous).fill(.white.opacity(0.13))
+                Capsule(style: .continuous).fill((widget?.foreground ?? .white).opacity(widget == nil ? 0.13 : 0.2))
                 Capsule(style: .continuous)
                     .fill(tint.opacity(dimmed ? 0.45 : 0.92))
                     .frame(width: max(fraction > 0 ? height : 0, proxy.size.width * fraction))

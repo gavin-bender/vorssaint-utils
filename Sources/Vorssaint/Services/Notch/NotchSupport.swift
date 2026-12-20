@@ -142,6 +142,10 @@ enum NotchDisplay: String, CaseIterable {
     /// `pointer` moves the closed island to the display the pointer is on.
     /// `all` does too, and every other display shows the closed island.
     case automatic, builtIn, main, pointer, all
+
+    func hosted(hasBar: Bool, screens: Int) -> Self {
+        self == .automatic && hasBar && screens > 1 ? .all : self
+    }
 }
 
 /// How the island meets the top of a display without a camera housing: a
@@ -459,9 +463,9 @@ enum NotchLayout {
     /// The capsule outline. Every size, down to a line, has the same elements,
     /// so any two frames of a resize blend, and circular corners make a
     /// strip's ends true half circles that its content can be measured from.
-    static func capsulePath(in rect: CGRect, gap: CGFloat) -> CGPath {
+    static func capsulePath(in rect: CGRect, gap: CGFloat, maximumRadius: CGFloat = 28) -> CGPath {
         let body = capsuleBody(in: rect, gap: gap)
-        let corner = min(capsuleRadius(height: body.height), body.width / 2)
+        let corner = min(capsuleRadius(height: body.height), body.width / 2, maximumRadius)
         let handle = corner * (1 - 0.55228475)
         let (left, right, top, bottom) = (body.minX, body.maxX, body.minY, body.maxY)
         let path = CGMutablePath()
@@ -2302,6 +2306,9 @@ struct NotchGeometry: Equatable {
     private(set) var cameraCenterX: CGFloat
     private(set) var avoidsNativeIsland = false
     private(set) var isNativeSatellite = false
+    /// Only a registered OmniWM bar opts in. Standalone external capsules
+    /// and the system island's satellite use their usual presentation.
+    private(set) var isWorkspaceWidget = false
     let layout: NotchSize
     let customWidth: CGFloat
     let customHeight: CGFloat
@@ -2398,6 +2405,26 @@ struct NotchGeometry: Equatable {
         self.compactSideRoom = compactSideRoom
     }
 
+    // Match the shell's corners and padding without constraining the page
+    // to a single column. Beacon's preset or custom size still sets the bounds.
+    static let widgetRadius: CGFloat = 20
+    var widgetGroupInset: CGFloat = 0
+    var pageBottomInset: CGFloat { isWorkspaceWidget ? 14 : NotchLayout.bottomInset }
+
+    mutating func fitWidgetPage(_ module: NotchModule) {
+        widgetGroupInset = isWorkspaceWidget && [.music, .timer, .calendar].contains(module) ? 12 : 0
+    }
+
+    /// A hosted bar owns the compact row. Its expanded page floats underneath.
+    func belowWorkspaceBar(drop: CGFloat?) -> NotchGeometry {
+        guard let drop, !isNotched else { return self }
+        var result = self
+        result.floatingGap = 0
+        result.isWorkspaceWidget = true
+        result.floatingDrop = drop
+        return result
+    }
+
     var nativeIslandSatellite: NotchGeometry {
         var result = NotchGeometry(screen: screen, safeAreaTop: 0, cameraWidth: 0, layout: layout,
                                    menuBarHeight: stripHeight, silhouette: .capsule)
@@ -2449,6 +2476,7 @@ struct NotchGeometry: Equatable {
         var result = self
         result.pageTop = module.pageTop
         result.pageContentWidth = NotchLayout.naturalContentWidth(module, controls: controls, within: contentWidth)
+        result.fitWidgetPage(module)
         result.sectionsButtonInRow = sectionsButton
         return result
     }
@@ -2457,6 +2485,7 @@ struct NotchGeometry: Equatable {
     /// page with no row starts as far from the top as it ends from the bottom.
     var headerTopInset: CGFloat {
         if isNotched, !floats { return headerCameraGap > 0 ? 0 : safeContentTop }
+        if isWorkspaceWidget { return 14 }
         guard headerRowHeight > 0 else { return NotchLayout.bottomInset }
         return floats ? NotchLayout.bottomInset - (NotchLayout.headerHeight - 28) / 2 : 0
     }
@@ -2473,7 +2502,7 @@ struct NotchGeometry: Equatable {
         guard pageTop != .wrapsCamera, headerRowHeight > 0 else { return headerTopInset }
         return headerTopInset + headerRowHeight + NotchLayout.spacing
     }
-    var headerChromeHeight: CGFloat { pageTopInset - headerTopInset + NotchLayout.bottomInset }
+    var headerChromeHeight: CGFloat { pageTopInset - headerTopInset + pageBottomInset + 2 * widgetGroupInset }
     /// Floating circles sit below the menu bar even when the top row wraps the camera.
     var quickAccessCenterY: CGFloat {
         max(headerTopInset + headerRowHeight / 2,
@@ -2789,7 +2818,7 @@ struct NotchGeometry: Equatable {
         let ending = max(wing, trailingSectionsRoom + NotchBand.cameraClearance)
         if sectionsButtonEndsRow, cameraWidth + ending * 2 + NotchLayout.horizontalInset * 2 <= chosen { wing = ending }
         let preferred = layout == .custom ? chosen : pageContentWidth.map { natural in
-            min(chosen, max(natural, isNotched ? cameraWidth + wing * 2 : 0) + NotchLayout.horizontalInset * 2)
+            min(chosen, max(natural + 2 * widgetGroupInset, isNotched ? cameraWidth + wing * 2 : 0) + NotchLayout.horizontalInset * 2)
         } ?? chosen
         return min(max(preferred, cameraWidth + 36), screen.width - 24 - NotchQuickAccessLayout.gutter * 2)
     }
@@ -2907,7 +2936,8 @@ struct NotchGeometry: Equatable {
         var preferredHeight = headerTopInset + headerChromeHeight + contentHeight
         if layout == .custom { preferredHeight = min(preferredHeight, customHeight) }
         return CGSize(width: expandedWidth,
-                      height: min(preferredHeight, screen.height - 48 - quickAccessBottomInset))
+                      height: min(preferredHeight, screen.height - 48 - quickAccessBottomInset
+                                  - (isWorkspaceWidget ? floatingDrop : 0)))
     }
 
     /// Leave room for the row indicator without narrowing the tiles below
@@ -2933,7 +2963,7 @@ struct NotchGeometry: Equatable {
     }
 
     func contentSize(for size: CGSize) -> CGSize {
-        CGSize(width: max(0, size.width - NotchLayout.horizontalInset * 2),
+        CGSize(width: max(0, size.width - NotchLayout.horizontalInset * 2 - widgetGroupInset * 2),
                height: max(0, size.height - headerTopInset - headerChromeHeight))
     }
     var appPanelSize: CGSize { contentSize(for: expandedSize(module: .tools, panel: true)) }
@@ -2945,6 +2975,9 @@ struct NotchGeometry: Equatable {
 
     func contains(_ point: CGPoint, in size: CGSize) -> Bool {
         let frame = self.frame(for: size)
+        if isWorkspaceWidget {
+            return NotchLayout.capsulePath(in: frame, gap: 0, maximumRadius: Self.widgetRadius).contains(point)
+        }
         if isNativeSatellite {
             let dx = point.x - frame.midX, dy = point.y - frame.midY
             let radius = min(frame.width, frame.height) / 2

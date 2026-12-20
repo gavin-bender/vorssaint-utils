@@ -77,6 +77,8 @@ enum NotchMirrorContract {
     }
 
     class State {
+        var barDisplays = Set<CGDirectDisplayID>()
+        func barDrop(_ id: CGDirectDisplayID) -> CGFloat? { barDisplays.contains(id) ? 49 : nil }
         var yieldingToSearch = false
         var showsOnAllDisplays = true, running = true, suspended = false
         var windowHost: Host? = Host()
@@ -121,6 +123,8 @@ enum NotchMirrorContract {
             return NotchMirror(host: host, model: NotchMirrorModel(geometry: geometry, size: size))
         }
         func collapse() { collapses += 1; expanded = false; peeking = false }
+        var openedModule: NotchModule?
+        func openActivity(_ module: NotchModule) { openedModule = module; open() }
         func open() { opened += 1; expanded = true }
         func openCountdownEvent() { countdownOpenings += 1; expanded = true }
         func move(to screen: NSScreen) { displayID = screen.notchDisplayID; moves.append(screen.notchDisplayID) }
@@ -162,6 +166,18 @@ enum NotchMirrorContract {
                      && capsule?.model.size.width == external2.restingSize(showsContent: false).width + 40
                      && capsule?.host.outline?.enabled == true && capsule?.host.outline?.color == .systemOrange,
                      "a timer starting reshapes each copy as the island does, in the timer's outline")
+
+        let mixed = Service()
+        mixed.compactActivity = .music
+        mixed.barDisplays = [2]
+        mixed.syncMirrors()
+        suite.expect(mixed.mirrors[2] == nil, "a workspace bar never gets a floating music copy")
+        mixed.compactActivity = .agents
+        mixed.bringIsland(to: 2, fromBar: true)
+        suite.expect(mixed.displayID == 2 && mixed.openedModule == .agents && mixed.expanded,
+                     "clicking AI usage on another display opens the agent page there directly")
+        mixed.syncMirrors()
+        suite.expect(mixed.mirrors[1]?.model.shown == true, "the built-in display keeps its physical island")
 
         let trading = Service()
         trading.syncMirrors()

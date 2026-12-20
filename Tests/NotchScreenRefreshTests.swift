@@ -126,6 +126,7 @@ enum NotchScreenRefreshContract {
         func cancelRelocation() { relocationPending = false }
     }
     class State {
+        var usesBar = false
         var hiddenInFullscreen = false
         func fullscreenEnvironmentDidChange() {}
         var running = true

@@ -12,6 +12,7 @@ import SwiftUI
 /// their own cross, Command-T and Command-W work, a new or chosen pad puts
 /// the caret in its text, and a cleared pad comes back with one undo.
 struct NotchScratchpadView: View {
+    @Environment(\.beaconWidget) private var widget
     @ObservedObject var service: NotchService
     @ObservedObject private var pad = ScratchpadService.shared
     @ObservedObject private var l10n = L10n.shared
@@ -138,7 +139,7 @@ struct NotchScratchpadView: View {
                     ForEach(pad.pads) { entry in tab(entry).id(entry.id) }
                 }
             }
-            .scrollIndicators(.hidden)
+            .scrollIndicators(widget == nil ? .hidden : .never)
             .frame(height: 28)
             .onAppear {
                 guard let selected = pad.selectedPadID else { return }
